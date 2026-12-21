@@ -1,4 +1,6 @@
-use stacks_desktop::resolve_backend_url;
+use std::time::Duration;
+
+use stacks_desktop::{backend_reachable, resolve_backend_url};
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 fn main() {
@@ -11,6 +13,13 @@ fn main() {
             std::process::exit(2);
         }
     };
+    if !backend_reachable(&backend_url, Duration::from_millis(750)) {
+        eprintln!("Stacks desktop: could not connect to the backend at {backend_url}");
+        eprintln!(
+            "Start the daemon first (for example `just backend-run`), or use `just desktop-run` so the recipe starts it when needed."
+        );
+        std::process::exit(1);
+    }
 
     let window_url = WebviewUrl::External(backend_url);
     let app = tauri::Builder::default()

@@ -10,6 +10,7 @@ deletes files there.
 - Rust toolchain (edition 2024) and Cargo
 - Node.js and npm
 - [`just`](https://github.com/casey/just) for project automation
+- `curl` for the desktop launcher health check and release checks
 - Poppler utilities `pdfinfo` and `pdftoppm` on `PATH` for metadata and covers
 - A current Chromium or Firefox browser
 - For the optional native desktop shell: WebKitGTK 4.1, GTK 3 and libsoup 3 development packages
@@ -57,25 +58,26 @@ and an unused port, then confirm `/api/health` reports that fixture before chang
 
 ## Desktop shell
 
-M5 provides a small Tauri 2 window that loads the running Stacks daemon URL in the system WebKitGTK
-view. It does not bundle or auto-start the daemon.
+M5 provides a small Tauri 2 window that loads the Stacks daemon URL in the system WebKitGTK view.
+The `stacks-desktop` binary does not bundle the app or start the daemon itself. `just desktop-run`
+starts the release daemon when a loopback URL is not already reachable and stops that daemon when
+the window closes. If a daemon is already running (for example under systemd), the launcher reuses
+it.
 
 ```sh
 just build
-just desktop-build
-# In one terminal (or via the optional systemd --user unit):
-just backend-run
-# In another terminal:
 just desktop-run
 ```
 
 By default the window opens `http://127.0.0.1:7766/`. Override it with
 `BOOK_READER_URL=http://127.0.0.1:7795/read/1 just desktop-run` (full route allowed) or set
 `BOOK_READER_PORT=7795`. The shell binary is `desktop/target/release/stacks-desktop`; its window is
-titled Stacks and starts at 1440×900 with a 760×520 minimum.
+titled Stacks and starts at 1440×900 with a 760×520 minimum. Running the binary directly without a
+reachable backend exits with a clear connection error instead of opening WebKit. The daemon log
+when started by `desktop-run` is written to `${TMPDIR:-/tmp}/stacks-backend-<port>.log`.
 
-The optional user unit template is `desktop/systemd/stacks-backend.service`. Adjust its repository
-paths if needed, then:
+The optional user unit template is `desktop/systemd/stacks-backend.service` for keeping the daemon
+running independently of the desktop window. Adjust its repository paths if needed, then:
 
 ```sh
 mkdir -p ~/.config/systemd/user
@@ -123,10 +125,12 @@ by the loopback daemon.
 
 ## Known limitations
 
-- Local single-user app only. The Tauri native shell targets Linux WebKitGTK and requires the
-  daemon to be running (use the optional systemd user unit or start it manually); it does not ship a
-  bundled installer, auto-start daemon or menu bar. macOS/Windows desktop builds and mobile apps were
-  not tested. There is no multi-user mode or cross-device/sync service.
+- Local single-user app only. The Tauri native shell targets Linux WebKitGTK; `just desktop-run`
+  starts/stops a loopback daemon automatically, while the standalone binary requires a running
+  daemon (use the optional systemd user unit or start it manually). Automatic startup supports
+  loopback `http://127.0.0.1`/`localhost` URLs only; use a running daemon for other URLs. It does not
+  ship a bundled installer or menu bar. macOS/Windows desktop builds and mobile apps were not tested.
+  There is no multi-user mode or cross-device/sync service.
 - No full-text PDF search. Catalog search covers titles, authors and paths.
 - Obsidian support is limited to folder-link metadata, chapter mapping and `obsidian://` open/new
   URI handoff plus Markdown copy. Stacks cannot confirm whether Obsidian opened or created a file,

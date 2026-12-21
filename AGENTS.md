@@ -33,8 +33,9 @@ in `DECISIONS.md` as you make them.
 - Backend: Rust, single crate, HTTP daemon bound to `127.0.0.1`, owns SQLite (WAL, bundled `rusqlite`),
   filesystem watcher, hashing, thumbnails, and serves the built SPA.
 - Frontend: React + TypeScript + Vite SPA, no SSR framework, no heavy UI kit.
-- Desktop: Tauri 2 crate in `desktop/` loading the running daemon URL in system WebKitGTK; it does not
-  bundle or spawn the daemon. `BOOK_READER_URL` takes precedence over `BOOK_READER_PORT` (default 7766).
+- Desktop: Tauri 2 crate in `desktop/` loading the daemon URL in system WebKitGTK. The binary does not
+  bundle or spawn the daemon; `desktop/run.sh` (used by `just desktop-run`) starts/stops a loopback
+  daemon when needed. `BOOK_READER_URL` takes precedence over `BOOK_READER_PORT` (default 7766).
 - PDFs rendered with `pdfjs-dist` in the browser; covers generated server-side with `pdftoppm`.
 - Identity is the blake3 hash of file bytes, not path; history, reading state, and annotations attach to the
   hash.

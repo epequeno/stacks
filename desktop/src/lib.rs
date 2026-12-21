@@ -1,3 +1,6 @@
+use std::net::{TcpStream, ToSocketAddrs};
+use std::time::Duration;
+
 use url::Url;
 
 pub const DEFAULT_BACKEND_PORT: u16 = 7766;
@@ -34,6 +37,32 @@ pub fn resolve_backend_url(raw_url: Option<&str>, raw_port: Option<&str>) -> Res
     }
     Url::parse(&format!("http://127.0.0.1:{port}/"))
         .map_err(|error| format!("could not build backend URL: {error}"))
+}
+
+/// Return the host and port used to preflight a configured backend URL.
+pub fn backend_host_port(url: &Url) -> Result<(String, u16), String> {
+    let host = url
+        .host_str()
+        .ok_or_else(|| format!("backend URL has no host: {url}"))?
+        .to_string();
+    let port = url
+        .port_or_known_default()
+        .ok_or_else(|| format!("backend URL has no port: {url}"))?;
+    Ok((host, port))
+}
+
+/// Check whether a TCP connection can be made to the backend before opening WebKit.
+pub fn backend_reachable(url: &Url, timeout: Duration) -> bool {
+    let Ok((host, port)) = backend_host_port(url) else {
+        return false;
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let Ok(addresses) = (host, port).to_socket_addrs() else {
+        return false;
+    };
+    addresses
+        .into_iter()
+        .any(|address| TcpStream::connect_timeout(&address, timeout).is_ok())
 }
 
 #[cfg(test)]
@@ -77,5 +106,39 @@ mod tests {
         assert!(resolve_backend_url(None, Some("not-a-port")).is_err());
         assert!(resolve_backend_url(None, Some("0")).is_err());
         assert!(resolve_backend_url(Some("not a url"), None).is_err());
+    }
+
+    #[test]
+    fn detects_reachable_and_unreachable_backend() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let url = resolve_backend_url(None, Some(&port.to_string())).unwrap();
+        assert!(backend_reachable(&url, Duration::from_millis(500)));
+        drop(listener);
+        assert!(!backend_reachable(&url, Duration::from_millis(150)));
+    }
+
+    #[test]
+    fn derives_host_and_port_for_connection_check() {
+        let url = resolve_backend_url(Some("http://127.0.0.1:7795/read/1"), None).unwrap();
+        assert_eq!(
+            backend_host_port(&url).unwrap(),
+            ("127.0.0.1".to_string(), 7795)
+        );
+        let default = resolve_backend_url(None, None).unwrap();
+        assert_eq!(
+            backend_host_port(&default).unwrap(),
+            ("127.0.0.1".to_string(), 7766)
+        );
+        let https = Url::parse("https://books.example.test/").unwrap();
+        assert_eq!(
+            backend_host_port(&https).unwrap(),
+            ("books.example.test".to_string(), 443)
+        );
+        let ipv6 = Url::parse("http://[::1]:7795/").unwrap();
+        assert_eq!(
+            backend_host_port(&ipv6).unwrap(),
+            ("[::1]".to_string(), 7795)
+        );
     }
 }

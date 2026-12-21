@@ -12,11 +12,15 @@ backend-test:
 
 # Build backend
 backend-build:
-    cd backend && cargo build
+  cd backend && cargo build
+
+# Build release backend
+backend-release:
+  cd backend && cargo build --release
 
 # Run backend daemon
 backend-run:
-    cd backend && cargo run
+  cd backend && cargo run
 
 # Install frontend dependencies
 frontend-install:
@@ -42,9 +46,9 @@ desktop-test:
 desktop-build: frontend-build
   cd desktop && cargo build --release
 
-# Run Tauri desktop shell against the configured backend URL
-desktop-run: frontend-build
-  cd desktop && cargo run --release
+# Run Tauri desktop shell; starts the loopback daemon when needed
+desktop-run: backend-release desktop-build
+  bash desktop/run.sh
 
 # Verify PDF.js canvas/worker in WebKitGTK (set BOOK_READER_URL to a reader URL)
 desktop-smoke: frontend-build

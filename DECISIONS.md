@@ -46,12 +46,25 @@ Open `docs/` as the project Obsidian vault. It is not the user's reading vault o
 
 ## Implementation notes
 
+- **M5 desktop launcher follow-up.** Running `just desktop-run` alone previously opened WebKit against
+  `127.0.0.1:7766` with nothing listening, showing `Could not connect to 127.0.0.1: Connection refused`.
+  `desktop/run.sh` now checks `GET /api/health`; if a loopback URL is unreachable it starts the release
+  daemon with the configured fixture/environment variables, waits for health, launches the Tauri
+  binary, and stops the daemon it started when the window closes. Existing/systemd daemons are reused.
+  Non-loopback URLs must be started manually. `stacks-desktop` itself now preflights a TCP connection
+  before creating the WebKit window and exits 1 with an actionable message when the backend is absent.
+  Added `backend_host_port`/`backend_reachable` unit tests (desktop now 8 tests); `just desktop-run`
+  verified with a fixture on port 7795: it printed the started-backend message, opened the window, and
+  left port 7795 closed after termination. The release binary against an unused port exited 1 with
+  `could not connect to the backend` and the startup hint. README, AGENTS and the M5 release record
+  were updated.
 - **M5 native shell (Tauri 2, Linux WebKitGTK).** `desktop/` is a separate Tauri 2 crate (Tauri
   2.13.1, Tauri build 2.8.1) that creates one window programmatically and loads the running daemon
   through `WebviewUrl::External`. `BOOK_READER_URL` takes precedence when set (http/https and a full
   reader route are allowed); otherwise `BOOK_READER_PORT` selects `http://127.0.0.1:<port>/` and
-  defaults to 7766. Six unit tests cover precedence, blank values, port validation and scheme
-  rejection; invalid configuration exits with status 2 before opening the window. The shell does
+  defaults to 7766. Unit tests cover precedence, blank values, port validation, scheme rejection,
+  host/port derivation and TCP reachability; invalid configuration exits with status 2 before
+  opening the window. The shell does
   not bundle or spawn the daemon or serve the SPA; `frontendDist` points to a tiny `desktop/web`
   placeholder only because Tauri's codegen requires an asset directory, while all app assets and PDF
   data come from the daemon. Window is titled Stacks, 1440×900 with 760×520 minimum, and uses a flat
