@@ -471,6 +471,35 @@ struct CreateAnnotationBody {
     text: Option<String>,
     anchor_x: Option<f64>,
     anchor_y: Option<f64>,
+    parent_id: Option<i64>,
+}
+
+fn validate_parent_highlight(
+    state: &AppState,
+    doc_id: i64,
+    kind: &str,
+    parent_id: Option<i64>,
+) -> Result<(), ApiError> {
+    let Some(parent_id) = parent_id else {
+        return Ok(());
+    };
+    if kind != "note" {
+        return Err(ApiError::bad_request(
+            "only notes can have a parent highlight",
+        ));
+    }
+    let Some(parent) = state.db.annotation(parent_id)? else {
+        return Err(ApiError::bad_request("parent highlight not found"));
+    };
+    if parent.doc_id != doc_id {
+        return Err(ApiError::bad_request(
+            "parent highlight must belong to the same document",
+        ));
+    }
+    if parent.kind != "highlight" {
+        return Err(ApiError::bad_request("parent must be a highlight"));
+    }
+    Ok(())
 }
 
 async fn create_annotation(
@@ -487,6 +516,7 @@ async fn create_annotation(
     if body.page < 1 {
         return Err(ApiError::bad_request("page must be >= 1"));
     }
+    validate_parent_highlight(&state, id, &body.kind, body.parent_id)?;
     let ann = state.db.insert_annotation(
         id,
         &body.kind,
@@ -496,6 +526,7 @@ async fn create_annotation(
         body.text.as_deref(),
         body.anchor_x,
         body.anchor_y,
+        body.parent_id,
         now_ms(),
     )?;
     Ok((
@@ -509,6 +540,12 @@ async fn patch_annotation(
     AxPath(id): AxPath<i64>,
     Json(patch): Json<AnnotationPatch>,
 ) -> Result<Json<Value>, ApiError> {
+    let Some(existing) = state.db.annotation(id)? else {
+        return Err(ApiError::not_found("annotation not found"));
+    };
+    if let Some(parent_id) = patch.parent_id {
+        validate_parent_highlight(&state, existing.doc_id, &existing.kind, parent_id)?;
+    }
     let updated = state
         .db
         .update_annotation(id, &patch, now_ms())?

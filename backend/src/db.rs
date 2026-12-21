@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -55,6 +56,7 @@ CREATE TABLE IF NOT EXISTS annotations (
   text TEXT,
   anchor_x REAL,
   anchor_y REAL,
+  parent_id INTEGER REFERENCES annotations(id) ON DELETE SET NULL,
   created_ms INTEGER NOT NULL,
   updated_ms INTEGER NOT NULL
 );
@@ -84,6 +86,85 @@ pub fn display_title(title: &Option<String>, path: &str) -> String {
 
 fn parse_detail(detail: Option<String>) -> Option<Value> {
     detail.and_then(|s| serde_json::from_str(&s).ok())
+}
+
+fn highlight_anchor(quads: Option<&str>) -> Option<(f64, f64)> {
+    let value: Value = serde_json::from_str(quads?).ok()?;
+    let first = value.as_array()?.first()?.as_array()?;
+    if first.len() < 4 {
+        return None;
+    }
+    Some((first[0].as_f64()?, first[3].as_f64()?))
+}
+
+type HighlightAnchor = (i64, f64, f64);
+
+fn migrate_v1_to_v2(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(
+        "ALTER TABLE annotations ADD COLUMN parent_id INTEGER REFERENCES annotations(id) ON DELETE SET NULL;",
+    )?;
+
+    let mut highlights: HashMap<(i64, i64), Vec<HighlightAnchor>> = HashMap::new();
+    {
+        let mut stmt = tx.prepare(
+            "SELECT id, doc_id, page, quads FROM annotations WHERE kind = 'highlight' AND quads IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, Option<String>>(3)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, doc_id, page, quads) = row?;
+            if let Some((x, y)) = highlight_anchor(quads.as_deref()) {
+                highlights
+                    .entry((doc_id, page))
+                    .or_default()
+                    .push((id, x, y));
+            }
+        }
+    }
+
+    let notes: Vec<(i64, i64, i64, f64, f64)> = {
+        let mut stmt = tx.prepare(
+            "SELECT id, doc_id, page, anchor_x, anchor_y FROM annotations
+             WHERE kind = 'note' AND anchor_x IS NOT NULL AND anchor_y IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, f64>(3)?,
+                r.get::<_, f64>(4)?,
+            ))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+
+    for (note_id, doc_id, page, x, y) in notes {
+        if let Some(candidates) = highlights.get(&(doc_id, page)) {
+            let mut matching = candidates
+                .iter()
+                .filter(|(_, hx, hy)| (hx - x).abs() <= 0.05 && (hy - y).abs() <= 0.05);
+            let first = matching.next();
+            if let Some((highlight_id, _, _)) = first
+                && matching.next().is_none()
+            {
+                tx.execute(
+                    "UPDATE annotations SET parent_id = ?1 WHERE id = ?2",
+                    params![highlight_id, note_id],
+                )?;
+            }
+        }
+    }
+
+    tx.commit()?;
+    Ok(())
 }
 
 fn row_to_doc(row: &rusqlite::Row<'_>) -> rusqlite::Result<DocRecord> {
@@ -120,16 +201,20 @@ impl Db {
         Self::init(conn)
     }
 
-    fn init(conn: Connection) -> Result<Self> {
+    fn init(mut conn: Connection) -> Result<Self> {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version == 0 {
-            conn.execute_batch(SCHEMA)?;
-            conn.pragma_update(None, "user_version", 1)?;
-        } else if version == 1 {
-            conn.execute_batch(SCHEMA)?;
-        } else {
-            return Err(rusqlite::Error::InvalidQuery);
+        match version {
+            0 => {
+                conn.execute_batch(SCHEMA)?;
+                conn.pragma_update(None, "user_version", 2)?;
+            }
+            1 => {
+                migrate_v1_to_v2(&mut conn)?;
+                conn.pragma_update(None, "user_version", 2)?;
+            }
+            2 => {}
+            _ => return Err(rusqlite::Error::InvalidQuery),
         }
         Ok(Self {
             conn: Mutex::new(conn),
@@ -373,14 +458,15 @@ impl Db {
         text: Option<&str>,
         anchor_x: Option<f64>,
         anchor_y: Option<f64>,
+        parent_id: Option<i64>,
         now: i64,
     ) -> Result<Annotation> {
         let conn = self.conn.lock().unwrap();
         let quads_str = quads.map(|v| v.to_string());
         conn.execute(
-            "INSERT INTO annotations (doc_id, kind, page, quads, color, text, anchor_x, anchor_y, created_ms, updated_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
-            params![doc_id, kind, page, quads_str, color, text, anchor_x, anchor_y, now],
+            "INSERT INTO annotations (doc_id, kind, page, quads, color, text, anchor_x, anchor_y, parent_id, created_ms, updated_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+            params![doc_id, kind, page, quads_str, color, text, anchor_x, anchor_y, parent_id, now],
         )?;
         let id = conn.last_insert_rowid();
         drop(conn);
@@ -394,6 +480,7 @@ impl Db {
             text: text.map(str::to_string),
             anchor_x,
             anchor_y,
+            parent_id,
             created_ms: now,
             updated_ms: now,
         })
@@ -402,7 +489,7 @@ impl Db {
     pub fn annotation(&self, id: i64) -> Result<Option<Annotation>> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id, doc_id, kind, page, quads, color, text, anchor_x, anchor_y, created_ms, updated_ms FROM annotations WHERE id = ?1",
+            "SELECT id, doc_id, kind, page, quads, color, text, anchor_x, anchor_y, parent_id, created_ms, updated_ms FROM annotations WHERE id = ?1",
             params![id],
             |r| {
                 let quads: Option<String> = r.get(4)?;
@@ -416,8 +503,9 @@ impl Db {
                     text: r.get(6)?,
                     anchor_x: r.get(7)?,
                     anchor_y: r.get(8)?,
-                    created_ms: r.get(9)?,
-                    updated_ms: r.get(10)?,
+                    parent_id: r.get(9)?,
+                    created_ms: r.get(10)?,
+                    updated_ms: r.get(11)?,
                 })
             },
         )
@@ -427,7 +515,7 @@ impl Db {
     pub fn annotations_for_doc(&self, doc_id: i64) -> Result<Vec<Annotation>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, doc_id, kind, page, quads, color, text, anchor_x, anchor_y, created_ms, updated_ms
+            "SELECT id, doc_id, kind, page, quads, color, text, anchor_x, anchor_y, parent_id, created_ms, updated_ms
              FROM annotations WHERE doc_id = ?1 ORDER BY page ASC, id ASC",
         )?;
         let rows = stmt.query_map(params![doc_id], |r| {
@@ -442,8 +530,9 @@ impl Db {
                 text: r.get(6)?,
                 anchor_x: r.get(7)?,
                 anchor_y: r.get(8)?,
-                created_ms: r.get(9)?,
-                updated_ms: r.get(10)?,
+                parent_id: r.get(9)?,
+                created_ms: r.get(10)?,
+                updated_ms: r.get(11)?,
             })
         })?;
         rows.collect()
@@ -463,19 +552,29 @@ impl Db {
         let text = patch.text.clone().or(existing.text);
         let anchor_x = patch.anchor_x.or(existing.anchor_x);
         let anchor_y = patch.anchor_y.or(existing.anchor_y);
+        let parent_id = match patch.parent_id {
+            None => existing.parent_id,
+            Some(value) => value,
+        };
         let conn = self.conn.lock().unwrap();
         let quads_str = quads.as_ref().map(|v| v.to_string());
         conn.execute(
-            "UPDATE annotations SET quads = ?1, color = ?2, text = ?3, anchor_x = ?4, anchor_y = ?5, updated_ms = ?6 WHERE id = ?7",
-            params![quads_str, color, text, anchor_x, anchor_y, now, id],
+            "UPDATE annotations SET quads = ?1, color = ?2, text = ?3, anchor_x = ?4, anchor_y = ?5, parent_id = ?6, updated_ms = ?7 WHERE id = ?8",
+            params![quads_str, color, text, anchor_x, anchor_y, parent_id, now, id],
         )?;
         drop(conn);
         self.annotation(id)
     }
 
     pub fn delete_annotation(&self, id: i64) -> Result<bool> {
-        let conn = self.conn.lock().unwrap();
-        let n = conn.execute("DELETE FROM annotations WHERE id = ?1", params![id])?;
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "UPDATE annotations SET parent_id = NULL WHERE parent_id = ?1",
+            params![id],
+        )?;
+        let n = tx.execute("DELETE FROM annotations WHERE id = ?1", params![id])?;
+        tx.commit()?;
         Ok(n > 0)
     }
 
@@ -842,6 +941,210 @@ mod tests {
     }
 
     #[test]
+    fn annotation_parent_link_and_detach_keep_note() {
+        let db = Db::open_memory().unwrap();
+        let id = add_doc(&db, "h", "a.pdf", 1, 1);
+        let quads = serde_json::json!([[1, 2, 3, 4]]);
+        let highlight = db
+            .insert_annotation(
+                id,
+                "highlight",
+                2,
+                Some(&quads),
+                Some("yellow"),
+                Some("original excerpt"),
+                None,
+                None,
+                None,
+                10,
+            )
+            .unwrap();
+        let same_spot = db
+            .insert_annotation(
+                id,
+                "highlight",
+                2,
+                Some(&quads),
+                Some("green"),
+                Some("second excerpt"),
+                None,
+                None,
+                None,
+                11,
+            )
+            .unwrap();
+        assert_ne!(highlight.id, same_spot.id);
+        let note = db
+            .insert_annotation(
+                id,
+                "note",
+                2,
+                None,
+                None,
+                Some("short note"),
+                Some(1.0),
+                Some(4.0),
+                Some(highlight.id),
+                12,
+            )
+            .unwrap();
+        assert_eq!(note.parent_id, Some(highlight.id));
+        let fetched = db.annotation(note.id).unwrap().unwrap();
+        assert_eq!(fetched.parent_id, Some(highlight.id));
+        assert_eq!(fetched.text.as_deref(), Some("short note"));
+        assert!(db.delete_annotation(highlight.id).unwrap());
+        let retained = db.annotation(note.id).unwrap().unwrap();
+        assert_eq!(retained.parent_id, None);
+        assert_eq!(retained.text.as_deref(), Some("short note"));
+        assert_eq!(retained.anchor_x, Some(1.0));
+        assert_eq!(retained.anchor_y, Some(4.0));
+        assert_eq!(db.annotation(highlight.id).unwrap().map(|a| a.id), None);
+        assert!(db.annotation(same_spot.id).unwrap().is_some());
+    }
+
+    #[test]
+    fn migration_v1_infers_unique_matching_parent_highlights() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+            conn.execute_batch(V1_SCHEMA_FOR_TEST).unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+            conn.execute(
+                "INSERT INTO documents (id, hash, path, size, mtime_ms, added_ms, last_seen_ms) VALUES (1, 'h', 'a.pdf', 1, 1, 1, 1)",
+                [],
+            )
+            .unwrap();
+            let insert = |id: i64,
+                          kind: &str,
+                          page: i64,
+                          quads: Option<&str>,
+                          text: &str,
+                          ax: Option<f64>,
+                          ay: Option<f64>| {
+                conn.execute(
+                    "INSERT INTO annotations (id, doc_id, kind, page, quads, color, text, anchor_x, anchor_y, created_ms, updated_ms)
+                     VALUES (?1, 1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, 1)",
+                    params![id, kind, page, quads, (kind == "highlight").then_some("yellow"), text, ax, ay],
+                )
+                .unwrap();
+            };
+            insert(
+                1,
+                "highlight",
+                2,
+                Some("[[10,20,50,40]]"),
+                "excerpt one",
+                None,
+                None,
+            );
+            insert(
+                2,
+                "highlight",
+                2,
+                Some("[[10,20,80,45]]"),
+                "excerpt two",
+                None,
+                None,
+            );
+            insert(
+                3,
+                "highlight",
+                3,
+                Some("[[10,20,50,40]]"),
+                "other page",
+                None,
+                None,
+            );
+            insert(
+                4,
+                "highlight",
+                5,
+                Some("[[10,20,50,40]]"),
+                "ambiguous a",
+                None,
+                None,
+            );
+            insert(
+                5,
+                "highlight",
+                5,
+                Some("[[10,20,80,40]]"),
+                "ambiguous b",
+                None,
+                None,
+            );
+            insert(
+                10,
+                "note",
+                2,
+                None,
+                "matches first",
+                Some(10.02),
+                Some(39.99),
+            );
+            insert(
+                11,
+                "note",
+                2,
+                None,
+                "matches second",
+                Some(10.02),
+                Some(45.01),
+            );
+            insert(
+                12,
+                "note",
+                4,
+                None,
+                "no highlight on page",
+                Some(10.0),
+                Some(40.0),
+            );
+            insert(
+                13,
+                "note",
+                5,
+                None,
+                "ambiguous note",
+                Some(10.0),
+                Some(40.0),
+            );
+            insert(14, "note", 2, None, "no anchors", None, None);
+        }
+
+        let db = Db::open(&path).unwrap();
+        let all = db.annotations_for_doc(1).unwrap();
+        let by_id: HashMap<i64, Annotation> = all.into_iter().map(|a| (a.id, a)).collect();
+        assert_eq!(by_id[&10].parent_id, Some(1));
+        assert_eq!(by_id[&11].parent_id, Some(2));
+        assert_eq!(by_id[&12].parent_id, None);
+        assert_eq!(by_id[&13].parent_id, None);
+        assert_eq!(by_id[&14].parent_id, None);
+        assert_eq!(by_id[&10].anchor_x, Some(10.02));
+        assert_eq!(by_id[&10].anchor_y, Some(39.99));
+        assert_eq!(by_id[&10].text.as_deref(), Some("matches first"));
+
+        // Deleting the migrated parent detaches, not deletes, the note.
+        assert!(db.delete_annotation(1).unwrap());
+        let note = db.annotation(10).unwrap().unwrap();
+        assert_eq!(note.parent_id, None);
+        assert_eq!(note.text.as_deref(), Some("matches first"));
+        assert_eq!(note.anchor_x, Some(10.02));
+        drop(db);
+
+        let conn = Connection::open(&path).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 2);
+        drop(conn);
+        let reopened = Db::open(&path).unwrap();
+        assert!(reopened.annotation(10).unwrap().is_some());
+    }
+
+    #[test]
     fn annotation_crud_and_counts() {
         let db = Db::open_memory().unwrap();
         let id = add_doc(&db, "h", "a.pdf", 1, 1);
@@ -854,6 +1157,7 @@ mod tests {
                 Some(&quads),
                 Some("yellow"),
                 Some("text"),
+                None,
                 None,
                 None,
                 10,
@@ -869,6 +1173,7 @@ mod tests {
                 Some("n"),
                 Some(0.1),
                 Some(0.2),
+                None,
                 11,
             )
             .unwrap();
@@ -882,6 +1187,7 @@ mod tests {
                     text: Some("edited".into()),
                     anchor_x: None,
                     anchor_y: None,
+                    parent_id: None,
                 },
                 12,
             )
@@ -900,4 +1206,33 @@ mod tests {
         assert!(!db.delete_annotation(a.id).unwrap());
         assert_eq!(db.annotation_counts(id).unwrap().highlight, 0);
     }
+
+    const V1_SCHEMA_FOR_TEST: &str = r#"
+CREATE TABLE documents (
+  id INTEGER PRIMARY KEY,
+  hash TEXT NOT NULL UNIQUE,
+  path TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  mtime_ms INTEGER NOT NULL,
+  pages INTEGER,
+  title TEXT,
+  author TEXT,
+  added_ms INTEGER NOT NULL,
+  last_seen_ms INTEGER NOT NULL,
+  missing_ms INTEGER
+);
+CREATE TABLE annotations (
+  id INTEGER PRIMARY KEY,
+  doc_id INTEGER NOT NULL REFERENCES documents(id),
+  kind TEXT NOT NULL,
+  page INTEGER NOT NULL,
+  quads TEXT,
+  color TEXT,
+  text TEXT,
+  anchor_x REAL,
+  anchor_y REAL,
+  created_ms INTEGER NOT NULL,
+  updated_ms INTEGER NOT NULL
+);
+"#;
 }

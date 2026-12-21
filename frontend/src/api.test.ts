@@ -62,6 +62,33 @@ describe("api.rescan", () => {
     expect(fetchMock.mock.calls[0][1]?.signal).toBe(controller.signal);
   });
 
+  it("sends parent highlight references on annotation create and patch", async () => {
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({}), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await api.createAnnotation(7, {
+      kind: "note",
+      page: 2,
+      text: "short note",
+      anchor_x: 1,
+      anchor_y: 4,
+      parent_id: 42,
+    });
+    const created = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(created.parent_id).toBe(42);
+    expect(created.text).toBe("short note");
+
+    await api.patchAnnotation(3, { parent_id: null, text: "edited" });
+    const patched = JSON.parse(String(fetchMock.mock.calls[1][1]?.body));
+    expect(patched.parent_id).toBeNull();
+    expect(patched.text).toBe("edited");
+  });
+
   it("keeps error messages from non-empty error responses", async () => {
     vi.stubGlobal(
       "fetch",

@@ -18,14 +18,18 @@ import type {
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { api } from "../api";
 import type { Annotation, Quad } from "../types";
+import { HIGHLIGHT_COLORS } from "./annotations";
+import { copyText } from "./clipboard";
 import {
   clamp,
-  clientRectToPdfQuad,
+  clientRectsToPdfQuads,
   offsetToPdfY,
   pdfYToOffset,
   quadToCssRect,
+  type RectBox,
 } from "./coords";
 import { resolveDestPage } from "./pdf";
+import { placeSelectionPalette, selectionBounds } from "./selection";
 import {
   ANCHOR_INSET,
   layoutPages,
@@ -38,8 +42,6 @@ import { effectiveScale as resolveZoomScale, type ZoomMode } from "./zoom";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
-export const HIGHLIGHT_COLORS = ["yellow", "green", "blue", "pink", "orange"] as const;
-
 export interface NewAnnotation {
   kind: "highlight" | "note" | "bookmark";
   page: number;
@@ -48,6 +50,7 @@ export interface NewAnnotation {
   text?: string | null;
   anchor_x?: number | null;
   anchor_y?: number | null;
+  parent_id?: number | null;
 }
 
 export interface AnnotationPatch {
@@ -56,6 +59,7 @@ export interface AnnotationPatch {
   text?: string | null;
   anchor_x?: number | null;
   anchor_y?: number | null;
+  parent_id?: number | null;
 }
 
 export interface PdfViewerHandle {
@@ -63,20 +67,14 @@ export interface PdfViewerHandle {
   jumpToPdfY(page: number, yPdf: number): void;
   pdfHeight(page: number): number;
   current(): { page: number; offset: number };
+  focus(): void;
 }
 
 interface SelectionInfo {
   page: number;
   quads: Quad[];
   text: string;
-  x: number;
-  y: number;
-}
-
-interface SelectedAnnotationInfo {
-  ann: Annotation;
-  x: number;
-  y: number;
+  lines: RectBox;
 }
 
 export interface PdfViewerProps {
@@ -85,6 +83,7 @@ export interface PdfViewerProps {
   initialOffset: number;
   zoom: ZoomMode;
   annotations: Annotation[];
+  selectedAnnotationId: number | null;
   missing?: boolean;
   onPosition(page: number, offset: number): void;
   onMetrics(fitWidth: number, fitPage: number): void;
@@ -93,8 +92,7 @@ export interface PdfViewerProps {
   onEffectiveScale(scale: number): void;
   onNavigatePage(page: number): void;
   onCreateAnnotation(body: NewAnnotation): Promise<void>;
-  onUpdateAnnotation(id: number, patch: AnnotationPatch): Promise<void>;
-  onDeleteAnnotation(id: number): Promise<void>;
+  onSelectAnnotation(annotation: Annotation): void;
 }
 
 interface Dims {
@@ -110,9 +108,10 @@ interface PageViewProps {
   height: number;
   rootRef: React.RefObject<HTMLDivElement | null>;
   annotations: Annotation[];
+  selectedAnnotationId: number | null;
   onDims(num: number, quote: Dims): void;
   onSelection(info: SelectionInfo): void;
-  onSelectAnnotation(ann: Annotation, x: number, y: number): void;
+  onSelectAnnotation(ann: Annotation): void;
   onNavigatePage(page: number): void;
   elRef(el: HTMLDivElement | null): void;
 }
@@ -137,6 +136,7 @@ function PageView({
   height,
   rootRef,
   annotations,
+  selectedAnnotationId,
   onDims,
   onSelection,
   onSelectAnnotation,
@@ -279,23 +279,21 @@ function PageView({
     );
     if (rects.length === 0) return;
     const pageRect = divRef.current!.getBoundingClientRect();
-    const quads = rects.map((r) =>
-      clientRectToPdfQuad(
-        { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
-        { left: pageRect.left, top: pageRect.top },
-        viewport,
-      ),
+    const boxes: RectBox[] = rects.map((r) => ({
+      left: r.left,
+      top: r.top,
+      right: r.right,
+      bottom: r.bottom,
+    }));
+    const quads = clientRectsToPdfQuads(
+      boxes,
+      { left: pageRect.left, top: pageRect.top },
+      viewport,
     );
     const text = sel.toString().trim();
-    if (!text) return;
-    const last = rects[rects.length - 1];
-    onSelection({
-      page: num,
-      quads,
-      text,
-      x: Math.min(window.innerWidth - 300, last.right),
-      y: Math.min(window.innerHeight - 80, last.bottom + 8),
-    });
+    const lines = selectionBounds(boxes);
+    if (!text || !lines) return;
+    onSelection({ page: num, quads, text, lines });
   };
 
   return (
@@ -322,7 +320,7 @@ function PageView({
                     <button
                       key={`${a.id}-${idx}`}
                       type="button"
-                      className={`hl hl-${a.color ?? "yellow"}`}
+                      className={`hl hl-${a.color ?? "yellow"}${selectedAnnotationId === a.id ? " is-selected" : ""}`}
                       style={{
                         left: `${r.left}px`,
                         top: `${r.top}px`,
@@ -331,9 +329,10 @@ function PageView({
                       }}
                       title={a.text ?? "Highlight"}
                       aria-label={`Highlight: ${a.text ?? "highlight"}`}
+                      aria-pressed={selectedAnnotationId === a.id}
                       onClick={(e) => {
                         e.stopPropagation();
-                        onSelectAnnotation(a, e.clientX, e.clientY);
+                        onSelectAnnotation(a);
                       }}
                     />
                   );
@@ -369,6 +368,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     initialOffset,
     zoom,
     annotations,
+    selectedAnnotationId,
     missing = false,
     onPosition,
     onMetrics,
@@ -377,8 +377,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     onEffectiveScale,
     onNavigatePage,
     onCreateAnnotation,
-    onUpdateAnnotation,
-    onDeleteAnnotation,
+    onSelectAnnotation,
   },
   ref,
 ) {
@@ -392,14 +391,44 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const [error, setError] = useState<string | null>(null);
   const [restored, setRestored] = useState(false);
   const [selection, setSelection] = useState<SelectionInfo | null>(null);
-  const [selectedAnn, setSelectedAnn] = useState<SelectedAnnotationInfo | null>(null);
-  const [noteDraft, setNoteDraft] = useState("");
+  const [palettePos, setPalettePos] = useState<{ left: number; top: number } | null>(null);
+  const [copied, setCopied] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
 
   const currentRef = useRef({ page: initialPage, offset: initialOffset });
   const lastReportedRef = useRef({ page: 0, offset: -1 });
   const rafRef = useRef<number | null>(null);
   const lastScaleRef = useRef<number | null>(null);
+  const paletteRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setCopied(false);
+  }, [selection]);
+
+  useLayoutEffect(() => {
+    if (!selection) {
+      setPalettePos(null);
+      return;
+    }
+    const palette = paletteRef.current;
+    const scroller = scrollRef.current;
+    if (!palette || !scroller) return;
+    const area = scroller.getBoundingClientRect();
+    const paletteRect = palette.getBoundingClientRect();
+    setPalettePos(
+      placeSelectionPalette(
+        selection.lines,
+        { left: area.left, top: area.top, right: area.right, bottom: area.bottom },
+        { width: paletteRect.width, height: paletteRect.height },
+      ),
+    );
+  }, [selection, copied]);
+
+  useEffect(() => {
+    const clear = () => setSelection(null);
+    window.addEventListener("resize", clear);
+    return () => window.removeEventListener("resize", clear);
+  }, []);
 
   // Load the PDF document and its page sizes up front so mixed-size layouts
   // and restored positions are exact before pages become visible.
@@ -571,6 +600,9 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       current() {
         return currentRef.current;
       },
+      focus() {
+        scrollRef.current?.focus();
+      },
     }),
     [jumpToPage, dimsFor],
   );
@@ -628,6 +660,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     if (rafRef.current != null) return;
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = null;
+      setSelection((current) => (current ? null : current));
       computePosition();
     });
   }, [computePosition]);
@@ -639,19 +672,15 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     [],
   );
 
-  // Dismiss popovers on outside pointer press or Escape.
+  // Dismiss the selection palette on outside pointer press or Escape.
   useEffect(() => {
     const onDown = (e: PointerEvent) => {
       const target = e.target as Element | null;
       if (target?.closest(".annotation-popover")) return;
       setSelection(null);
-      setSelectedAnn(null);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setSelection(null);
-        setSelectedAnn(null);
-      }
+      if (e.key === "Escape") setSelection(null);
     };
     document.addEventListener("pointerdown", onDown);
     document.addEventListener("keydown", onKey);
@@ -671,75 +700,28 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     return map;
   }, [annotations]);
 
-  const handleSelectAnnotation = useCallback(
-    (ann: Annotation, x: number, y: number) => {
-      setSelection(null);
-      setSelectedAnn({ ann, x, y });
-      const anchor = ann.quads?.[0];
-      const note =
-        anchor != null
-          ? annotations.find(
-              (n) =>
-                n.kind === "note" &&
-                n.page === ann.page &&
-                n.anchor_x != null &&
-                n.anchor_y != null &&
-                Math.abs(n.anchor_x - anchor[0]) < 0.05 &&
-                Math.abs(n.anchor_y - anchor[3]) < 0.05,
-            )
-          : undefined;
-      setNoteDraft(note?.text ?? "");
-    },
-    [annotations],
-  );
-
-  const selectedNote = useMemo(() => {
-    if (!selectedAnn) return undefined;
-    const anchor = selectedAnn.ann.quads?.[0];
-    if (!anchor) return undefined;
-    return annotations.find(
-      (n) =>
-        n.kind === "note" &&
-        n.page === selectedAnn.ann.page &&
-        n.anchor_x != null &&
-        n.anchor_y != null &&
-        Math.abs(n.anchor_x - anchor[0]) < 0.05 &&
-        Math.abs(n.anchor_y - anchor[3]) < 0.05,
-    );
-  }, [selectedAnn, annotations]);
-
   const createHighlight = async (color: string) => {
     if (!selection) return;
     const sel = selection;
-    setSelection(null);
-    window.getSelection()?.removeAllRanges();
-    await onCreateAnnotation({
-      kind: "highlight",
-      page: sel.page,
-      quads: sel.quads,
-      color,
-      text: sel.text,
-    });
+    try {
+      await onCreateAnnotation({
+        kind: "highlight",
+        page: sel.page,
+        quads: sel.quads,
+        color,
+        text: sel.text,
+      });
+      setSelection(null);
+      setPalettePos(null);
+      window.getSelection()?.removeAllRanges();
+    } catch {
+      // Reader shows the save error; keep the selection palette open to retry.
+    }
   };
 
-  const saveSelectedNote = async () => {
-    if (!selectedAnn) return;
-    const anchor = selectedAnn.ann.quads?.[0];
-    if (!anchor) return;
-    const text = noteDraft.trim();
-    if (!text) return;
-    if (selectedNote) {
-      await onUpdateAnnotation(selectedNote.id, { text });
-    } else {
-      await onCreateAnnotation({
-        kind: "note",
-        page: selectedAnn.ann.page,
-        text,
-        anchor_x: anchor[0],
-        anchor_y: anchor[3],
-      });
-    }
-    setSelectedAnn(null);
+  const copySelectionText = async () => {
+    if (!selection) return;
+    setCopied(await copyText(selection.text));
   };
 
   const pageNumbers = useMemo(
@@ -795,9 +777,10 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
                 height={d.height * effectiveScale}
                 rootRef={scrollRef}
                 annotations={annotationsByPage.get(n) ?? []}
+                selectedAnnotationId={selectedAnnotationId}
                 onDims={onDims}
                 onSelection={setSelection}
-                onSelectAnnotation={handleSelectAnnotation}
+                onSelectAnnotation={onSelectAnnotation}
                 onNavigatePage={onNavigatePage}
                 elRef={(el) => {
                   if (el) pageRefs.current.set(n, el);
@@ -810,8 +793,13 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
 
       {selection && (
         <div
+          ref={paletteRef}
           className="annotation-popover selection-popover"
-          style={{ left: `${selection.x}px`, top: `${selection.y}px` }}
+          style={{
+            left: `${palettePos?.left ?? 0}px`,
+            top: `${palettePos?.top ?? 0}px`,
+            visibility: palettePos ? "visible" : "hidden",
+          }}
           role="dialog"
           aria-label="New highlight"
         >
@@ -828,61 +816,14 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
               />
             ))}
           </div>
-          <p className="popover-excerpt">{selection.text.slice(0, 120)}</p>
-        </div>
-      )}
-
-      {selectedAnn && (
-        <div
-          className="annotation-popover"
-          style={{
-            left: `${Math.min(selectedAnn.x, window.innerWidth - 300)}px`,
-            top: `${Math.min(selectedAnn.y + 8, window.innerHeight - 230)}px`,
-          }}
-          role="dialog"
-          aria-label="Edit highlight"
-        >
-          <div className="popover-row">
-            <span className="popover-label">Color</span>
-            {HIGHLIGHT_COLORS.map((c) => (
-              <button
-                key={c}
-                type="button"
-                className={`swatch swatch-${c}${selectedAnn.ann.color === c ? " is-current" : ""}`}
-                aria-label={`Recolor ${c}`}
-                title={c}
-                onClick={() =>
-                  void onUpdateAnnotation(selectedAnn.ann.id, { color: c })
-                }
-              />
-            ))}
-          </div>
-          {selectedAnn.ann.text && (
-            <p className="popover-excerpt">{selectedAnn.ann.text.slice(0, 160)}</p>
-          )}
-          <label className="popover-note">
-            <span>Note</span>
-            <textarea
-              rows={3}
-              value={noteDraft}
-              onChange={(e) => setNoteDraft(e.target.value)}
-              placeholder="Attach a note to this highlight"
-            />
-          </label>
+          <p className="popover-excerpt">{selection.text.slice(0, 160)}</p>
           <div className="popover-actions">
-            <button type="button" className="btn btn-small" onClick={() => void saveSelectedNote()}>
-              Save note
-            </button>
             <button
               type="button"
-              className="btn btn-small btn-danger"
-              onClick={() => {
-                const id = selectedAnn.ann.id;
-                setSelectedAnn(null);
-                void onDeleteAnnotation(id);
-              }}
+              className="btn-quiet btn-small"
+              onClick={() => void copySelectionText()}
             >
-              Delete
+              {copied ? "Copied" : "Copy text"}
             </button>
           </div>
         </div>

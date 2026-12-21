@@ -75,6 +75,7 @@ export interface Annotation {
   text: string | null;
   anchor_x: number | null;
   anchor_y: number | null;
+  parent_id: number | null;
   created_ms: number;
   updated_ms: number;
 }

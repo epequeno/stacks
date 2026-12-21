@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   clientRectToPdfQuad,
+  clientRectsToPdfQuads,
   normalizeQuad,
   offsetToPdfY,
   pdfYToOffset,
@@ -90,6 +91,34 @@ describe("coordinate helpers", () => {
       });
     }
   }
+
+  it("round-trips multiline selections at scale and rotation with a nonzero origin", () => {
+    const viewport = makeViewport(1.5, 90, 600, 800, 35, -12);
+    const container = { left: 40, top: 25 };
+    const rects = [
+      {
+        left: container.left + 60,
+        top: container.top + 120,
+        right: container.left + 260,
+        bottom: container.top + 150,
+      },
+      {
+        left: container.left + 30,
+        top: container.top + 154,
+        right: container.left + 190,
+        bottom: container.top + 180,
+      },
+    ];
+    const quads = clientRectsToPdfQuads(rects, container, viewport);
+    expect(quads).toHaveLength(2);
+    for (let i = 0; i < rects.length; i++) {
+      const css = quadToCssRect(quads[i], viewport);
+      expect(css.left).toBeCloseTo(rects[i].left - container.left, 6);
+      expect(css.top).toBeCloseTo(rects[i].top - container.top, 6);
+      expect(css.width).toBeCloseTo(rects[i].right - rects[i].left, 6);
+      expect(css.height).toBeCloseTo(rects[i].bottom - rects[i].top, 6);
+    }
+  });
 
   it("converts vertical offsets to PDF y and back", () => {
     expect(offsetToPdfY(0, 700)).toBe(700);

@@ -1433,8 +1433,10 @@ h1 {
   right: 20px;
   top: calc(100% + 6px);
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   gap: 8px;
+  max-width: calc(100vw - 24px);
   padding: 12px;
   background: var(--surface);
   border: 1px solid var(--border-strong);
@@ -1453,6 +1455,10 @@ h1 {
 
 .bookmark-form input {
   min-width: 200px;
+}
+
+.bookmark-form .save-status {
+  flex-basis: 100%;
 }
 
 .reader-banner {
@@ -1632,6 +1638,154 @@ h1 {
   align-self: flex-start;
 }
 
+.note-form-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.notes-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 4px 12px;
+}
+
+.filter-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.filter-tab.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.filter-count {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+
+.mark-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 4px 14px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.mark-editor-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.mark-return {
+  margin-left: auto;
+  padding: 2px 6px;
+  font-size: 11.5px;
+}
+
+.mark-excerpt {
+  margin: 0;
+  padding: 6px 8px;
+  border-left: 2px solid var(--accent);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.mark-editor-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mark-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.mark-field input,
+.mark-field textarea {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.mark-parent {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.mark-status-row {
+  min-height: 16px;
+}
+
+.save-status {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.save-status.status-saved {
+  color: var(--success);
+}
+
+.save-status.status-error {
+  color: var(--danger);
+}
+
+.mark-actions,
+.confirm-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.confirm-row {
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.btn-danger-text {
+  color: var(--danger);
+}
+
 .annotation-list {
   list-style: none;
   margin: 0;
@@ -1644,6 +1798,15 @@ h1 {
   gap: 8px;
   padding: 8px 4px;
   border-bottom: 1px solid var(--border);
+}
+
+.annotation-list li.is-selected {
+  background: var(--accent-soft);
+  border-radius: 4px;
+}
+
+.annotation-list li.is-selected .ann-text {
+  color: var(--accent);
 }
 
 .ann-jump {
@@ -1678,6 +1841,19 @@ h1 {
   font-size: 13px;
   line-height: 1.4;
   overflow-wrap: anywhere;
+}
+
+.ann-attached {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.ann-confirm {
+  display: flex;
+  flex: none;
+  gap: 4px;
 }
 
 .ann-delete {
@@ -1831,6 +2007,11 @@ h1 {
 
 .hl:hover {
   outline: 1px solid var(--accent);
+}
+
+.hl.is-selected {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
 }
 
 .pdf-link {

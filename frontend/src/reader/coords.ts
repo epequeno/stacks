@@ -42,6 +42,14 @@ export function clientRectToPdfQuad(
   return normalizeQuad(p1[0], p1[1], p2[0], p2[1]);
 }
 
+export function clientRectsToPdfQuads(
+  rects: RectBox[],
+  container: { left: number; top: number },
+  viewport: PdfViewportLike,
+): Quad[] {
+  return rects.map((rect) => clientRectToPdfQuad(rect, container, viewport));
+}
+
 /** Convert a PDF user-space quad back to a CSS-pixel rect relative to the page. */
 export function quadToCssRect(
   quad: Quad,

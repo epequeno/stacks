@@ -158,6 +158,207 @@ async fn range_serving_returns_206_and_416() {
 }
 
 #[tokio::test]
+async fn annotation_parent_validation_and_detach() {
+    let env = setup().await;
+    let doc1 = env
+        .state
+        .db
+        .insert_document("hash-1", "one.pdf", 10, 1, 1)
+        .unwrap();
+    let doc2 = env
+        .state
+        .db
+        .insert_document("hash-2", "two.pdf", 10, 1, 1)
+        .unwrap();
+    let highlight = env
+        .state
+        .db
+        .insert_annotation(
+            doc1,
+            "highlight",
+            1,
+            Some(&serde_json::json!([[0.1, 0.2, 0.3, 0.4]])),
+            Some("yellow"),
+            Some("excerpt"),
+            None,
+            None,
+            None,
+            1,
+        )
+        .unwrap();
+    let second_highlight = env
+        .state
+        .db
+        .insert_annotation(
+            doc1,
+            "highlight",
+            1,
+            Some(&serde_json::json!([[0.1, 0.2, 0.3, 0.4]])),
+            Some("green"),
+            Some("second excerpt"),
+            None,
+            None,
+            None,
+            2,
+        )
+        .unwrap();
+    let other_doc_highlight = env
+        .state
+        .db
+        .insert_annotation(
+            doc2,
+            "highlight",
+            1,
+            Some(&serde_json::json!([[0.1, 0.2, 0.3, 0.4]])),
+            Some("yellow"),
+            Some("other doc"),
+            None,
+            None,
+            None,
+            3,
+        )
+        .unwrap();
+    let standalone_note = env
+        .state
+        .db
+        .insert_annotation(
+            doc1,
+            "note",
+            1,
+            None,
+            None,
+            Some("standalone"),
+            None,
+            None,
+            None,
+            4,
+        )
+        .unwrap();
+
+    for (doc, body, expected) in [
+        (
+            doc2,
+            serde_json::json!({"kind": "note", "page": 1, "text": "cross doc", "parent_id": highlight.id}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            doc1,
+            serde_json::json!({"kind": "note", "page": 1, "text": "missing", "parent_id": 99999}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            doc1,
+            serde_json::json!({"kind": "note", "page": 1, "text": "not highlight", "parent_id": standalone_note.id}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            doc1,
+            serde_json::json!({"kind": "highlight", "page": 1, "text": "bad kind", "parent_id": highlight.id}),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let (status, _, _) = send(
+            &env.app,
+            json_body("POST", &format!("/api/docs/{doc}/annotations"), body),
+        )
+        .await;
+        assert_eq!(status, expected);
+    }
+
+    let (status, _, body) = send(
+        &env.app,
+        json_body(
+            "POST",
+            &format!("/api/docs/{doc1}/annotations"),
+            serde_json::json!({
+                "kind": "note",
+                "page": 1,
+                "text": "attached",
+                "anchor_x": 0.1,
+                "anchor_y": 0.4,
+                "parent_id": highlight.id
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let note: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let note_id = note["id"].as_i64().unwrap();
+    assert_eq!(note["parent_id"], highlight.id);
+
+    let (status, _, body) = send(
+        &env.app,
+        json_body(
+            "PATCH",
+            &format!("/api/annotations/{note_id}"),
+            serde_json::json!({"parent_id": second_highlight.id}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let patched: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(patched["parent_id"], second_highlight.id);
+
+    let (status, _, body) = send(
+        &env.app,
+        json_body(
+            "PATCH",
+            &format!("/api/annotations/{note_id}"),
+            serde_json::json!({"parent_id": null}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let detached: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(detached["parent_id"], serde_json::Value::Null);
+
+    let (status, _, body) = send(
+        &env.app,
+        json_body(
+            "PATCH",
+            &format!("/api/annotations/{note_id}"),
+            serde_json::json!({"parent_id": second_highlight.id}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let reattached: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(reattached["parent_id"], second_highlight.id);
+
+    let (status, _, _) = send(
+        &env.app,
+        json_body(
+            "PATCH",
+            &format!("/api/annotations/{note_id}"),
+            serde_json::json!({"parent_id": other_doc_highlight.id}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/annotations/{}", second_highlight.id))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let retained = env.state.db.annotation(note_id).unwrap().unwrap();
+    assert_eq!(retained.parent_id, None);
+    assert_eq!(retained.text.as_deref(), Some("attached"));
+    assert!(
+        env.state
+            .db
+            .annotation(second_highlight.id)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn annotation_crud_via_api() {
     let env = setup().await;
     let id = env

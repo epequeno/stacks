@@ -106,8 +106,16 @@ pub struct Annotation {
     pub text: Option<String>,
     pub anchor_x: Option<f64>,
     pub anchor_y: Option<f64>,
+    pub parent_id: Option<i64>,
     pub created_ms: i64,
     pub updated_ms: i64,
+}
+
+fn deserialize_double_option<'de, D>(deserializer: D) -> Result<Option<Option<i64>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    serde::Deserialize::deserialize(deserializer).map(Some)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -117,6 +125,8 @@ pub struct AnnotationPatch {
     pub text: Option<String>,
     pub anchor_x: Option<f64>,
     pub anchor_y: Option<f64>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub parent_id: Option<Option<i64>>,
 }
 
 #[derive(Clone, Debug, Serialize)]

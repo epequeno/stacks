@@ -104,6 +104,7 @@ export const api = {
       text?: string | null;
       anchor_x?: number | null;
       anchor_y?: number | null;
+      parent_id?: number | null;
     },
   ) => request<Annotation>(`/api/docs/${id}/annotations`, jsonInit("POST", body)),
   patchAnnotation: (
@@ -114,6 +115,7 @@ export const api = {
       text?: string | null;
       anchor_x?: number | null;
       anchor_y?: number | null;
+      parent_id?: number | null;
     },
   ) => request<Annotation>(`/api/annotations/${annId}`, jsonInit("PATCH", body)),
   deleteAnnotation: (annId: number) =>

@@ -5,6 +5,7 @@ import { errorMessage, displayTitle, formatBytes } from "../format";
 import { catalogReturnHref, readCatalogReturn } from "../library/returnState";
 import { Link } from "../router";
 import type { Annotation, DocumentDetail } from "../types";
+import { jumpTarget, sortAnnotations } from "./annotations";
 import { clamp, offsetToPdfY } from "./coords";
 import { isEditableTarget } from "./keyboard";
 import {
@@ -23,10 +24,6 @@ import {
   steppedZoom,
   type ZoomMode,
 } from "./zoom";
-
-function sortAnnotations(list: Annotation[]): Annotation[] {
-  return [...list].sort((a, b) => a.page - b.page || a.created_ms - b.created_ms || a.id - b.id);
-}
 
 function useMediaQuery(query: string): boolean {
   const [matches, setMatches] = useState(() =>
@@ -60,6 +57,9 @@ export function Reader({ docId }: { docId: number }) {
   const [showNotes, setShowNotes] = useState(false);
   const [bookmarkOpen, setBookmarkOpen] = useState(false);
   const [bookmarkLabel, setBookmarkLabel] = useState("");
+  const [bookmarkSaving, setBookmarkSaving] = useState(false);
+  const [bookmarkStatus, setBookmarkStatus] = useState<"idle" | "saving" | "error">("idle");
+  const [selectedAnnotationId, setSelectedAnnotationId] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const narrow = useMediaQuery("(max-width: 900px)");
   const [backHref] = useState(() => catalogReturnHref(readCatalogReturn(), docId));
@@ -230,19 +230,35 @@ export function Reader({ docId }: { docId: number }) {
     [numPages],
   );
 
-  const jumpToAnnotation = useCallback((ann: Annotation) => {
-    const viewer = viewerRef.current;
-    if (!viewer) return;
-    if (ann.quads && ann.quads.length > 0) {
-      viewer.jumpToPdfY(ann.page, ann.quads[0][3]);
-    } else if (ann.anchor_y != null) {
-      viewer.jumpToPdfY(ann.page, ann.anchor_y);
-    } else {
-      viewer.jumpToPage(ann.page, 0);
-    }
-    setCurrentPage(ann.page);
-    setPageInput(String(ann.page));
-  }, []);
+  const jumpToAnnotation = useCallback(
+    (ann: Annotation) => {
+      const viewer = viewerRef.current;
+      if (!viewer) return;
+      const target = jumpTarget(ann, annotations);
+      if (target.quads && target.quads.length > 0) {
+        viewer.jumpToPdfY(target.page, target.quads[0][3]);
+      } else if (target.anchor_y != null) {
+        viewer.jumpToPdfY(target.page, target.anchor_y);
+      } else {
+        viewer.jumpToPage(target.page, 0);
+      }
+      setCurrentPage(target.page);
+      setPageInput(String(target.page));
+      if (narrow) {
+        setShowNotes(false);
+        window.requestAnimationFrame(() => viewerRef.current?.focus());
+      }
+    },
+    [annotations, narrow],
+  );
+
+  const returnToPassage = useCallback(
+    (ann: Annotation) => {
+      jumpToAnnotation(ann);
+      window.requestAnimationFrame(() => viewerRef.current?.focus());
+    },
+    [jumpToAnnotation],
+  );
 
   const runAction = useCallback(async (fn: () => Promise<void>) => {
     setActionError(null);
@@ -250,6 +266,7 @@ export function Reader({ docId }: { docId: number }) {
       await fn();
     } catch (e) {
       setActionError(errorMessage(e));
+      throw e;
     }
   }, []);
 
@@ -277,32 +294,95 @@ export function Reader({ docId }: { docId: number }) {
     async (id: number) => {
       await runAction(async () => {
         await api.deleteAnnotation(id);
-        setAnnotations((prev) => prev.filter((a) => a.id !== id));
+        setAnnotations((prev) =>
+          sortAnnotations(
+            prev
+              .filter((a) => a.id !== id)
+              .map((a) => (a.parent_id === id ? { ...a, parent_id: null } : a)),
+          ),
+        );
+        setSelectedAnnotationId((current) => (current === id ? null : current));
       });
     },
     [runAction],
   );
 
-  const onCreateNote = useCallback(
+  const createStandaloneNote = useCallback(
     async (page: number, text: string) => {
       await onCreateAnnotation({ kind: "note", page, text });
     },
     [onCreateAnnotation],
   );
 
+  const saveAttachedNote = useCallback(
+    async (highlight: Annotation, text: string) => {
+      const existing = annotations.find(
+        (ann) => ann.kind === "note" && ann.parent_id === highlight.id,
+      );
+      if (existing) {
+        await onUpdateAnnotation(existing.id, { text });
+        return;
+      }
+      const anchor = highlight.quads?.[0];
+      await onCreateAnnotation({
+        kind: "note",
+        page: highlight.page,
+        text,
+        parent_id: highlight.id,
+        anchor_x: anchor?.[0] ?? null,
+        anchor_y: anchor?.[3] ?? null,
+      });
+    },
+    [annotations, onCreateAnnotation, onUpdateAnnotation],
+  );
+
+  const updateAnnotationText = useCallback(
+    async (id: number, text: string) => {
+      await onUpdateAnnotation(id, { text });
+    },
+    [onUpdateAnnotation],
+  );
+
+  const recolorHighlight = useCallback(
+    async (id: number, color: string) => {
+      await onUpdateAnnotation(id, { color });
+    },
+    [onUpdateAnnotation],
+  );
+
+  const selectAnnotation = useCallback(
+    (ann: Annotation) => {
+      setSelectedAnnotationId(ann.id);
+      setShowNotes(true);
+      if (narrow) setShowToc(false);
+    },
+    [narrow],
+  );
+
   const saveBookmark = async () => {
-    const label = bookmarkLabel.trim() || `Page ${currentPage}`;
-    const height = viewerRef.current?.pdfHeight(currentPage) ?? 792;
+    if (bookmarkSaving) return;
+    const page = pageRef.current;
+    const label = bookmarkLabel.trim() || `Page ${page}`;
+    const height = viewerRef.current?.pdfHeight(page) ?? 792;
     const y = offsetToPdfY(offsetRef.current, height);
-    await onCreateAnnotation({
-      kind: "bookmark",
-      page: currentPage,
-      text: label,
-      anchor_x: 0,
-      anchor_y: y,
-    });
-    setBookmarkOpen(false);
-    setBookmarkLabel("");
+    setBookmarkSaving(true);
+    setBookmarkStatus("saving");
+    try {
+      await onCreateAnnotation({
+        kind: "bookmark",
+        page,
+        text: label,
+        anchor_x: 0,
+        anchor_y: y,
+      });
+      setBookmarkOpen(false);
+      setBookmarkLabel("");
+      setBookmarkStatus("idle");
+    } catch {
+      setBookmarkStatus("error");
+    } finally {
+      setBookmarkSaving(false);
+    }
   };
 
   const zoomIn = useCallback(() => {
@@ -537,7 +617,8 @@ export function Reader({ docId }: { docId: number }) {
               className={`btn-quiet${bookmarkOpen ? " active" : ""}`}
               aria-pressed={bookmarkOpen}
               onClick={() => {
-                setBookmarkLabel(`Page ${currentPage}`);
+                setBookmarkLabel(`Page ${pageRef.current}`);
+                setBookmarkStatus("idle");
                 setBookmarkOpen((v) => !v);
               }}
             >
@@ -551,27 +632,56 @@ export function Reader({ docId }: { docId: number }) {
             className="bookmark-form"
             onSubmit={(e) => {
               e.preventDefault();
-              void runAction(saveBookmark);
+              void saveBookmark();
             }}
           >
             <label>
               <span>Bookmark label</span>
               <input
                 value={bookmarkLabel}
-                onChange={(e) => setBookmarkLabel(e.target.value)}
+                onChange={(e) => {
+                  setBookmarkLabel(e.target.value);
+                  setBookmarkStatus("idle");
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setBookmarkOpen(false);
+                    setBookmarkStatus("idle");
+                  }
+                }}
                 autoFocus
               />
             </label>
-            <button type="submit" className="btn btn-small">
-              Save
+            <button
+              type="submit"
+              className="btn btn-small"
+              disabled={bookmarkSaving || bookmarkLabel.trim().length === 0}
+            >
+              {bookmarkSaving ? "Saving…" : "Save"}
             </button>
             <button
               type="button"
               className="btn-quiet"
-              onClick={() => setBookmarkOpen(false)}
+              onClick={() => {
+                setBookmarkOpen(false);
+                setBookmarkStatus("idle");
+              }}
+              aria-keyshortcuts="Escape"
             >
               Cancel
             </button>
+            <span
+              className={`save-status status-${bookmarkStatus}`}
+              role="status"
+              aria-live="polite"
+            >
+              {bookmarkStatus === "saving"
+                ? "Saving…"
+                : bookmarkStatus === "error"
+                  ? "Save failed — draft kept"
+                  : ""}
+            </span>
           </form>
         )}
       </div>
@@ -609,6 +719,7 @@ export function Reader({ docId }: { docId: number }) {
           initialOffset={initial.offset}
           zoom={zoom}
           annotations={annotations}
+          selectedAnnotationId={selectedAnnotationId}
           missing={doc.missing}
           onPosition={onPosition}
           onMetrics={onMetrics}
@@ -617,15 +728,20 @@ export function Reader({ docId }: { docId: number }) {
           onEffectiveScale={onEffectiveScale}
           onNavigatePage={jumpToPage}
           onCreateAnnotation={onCreateAnnotation}
-          onUpdateAnnotation={onUpdateAnnotation}
-          onDeleteAnnotation={onDeleteAnnotation}
+          onSelectAnnotation={selectAnnotation}
         />
         {showNotes && (
           <NotesPanel
             annotations={annotations}
             currentPage={currentPage}
+            selectedId={selectedAnnotationId}
+            onSelect={setSelectedAnnotationId}
             onJump={jumpToAnnotation}
-            onCreateNote={onCreateNote}
+            onReturnToPassage={returnToPassage}
+            onCreateNote={createStandaloneNote}
+            onSaveAttachedNote={saveAttachedNote}
+            onUpdateText={updateAnnotationText}
+            onRecolor={recolorHighlight}
             onDelete={onDeleteAnnotation}
             onClose={() => setShowNotes(false)}
           />

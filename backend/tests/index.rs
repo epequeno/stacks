@@ -117,6 +117,7 @@ fn modification_replaces_document_and_keeps_old_data_on_old_hash() {
         Some("keep me"),
         None,
         None,
+        None,
         1_200,
     )
     .unwrap();
