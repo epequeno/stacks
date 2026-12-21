@@ -12,6 +12,9 @@ deletes files there.
 - [`just`](https://github.com/casey/just) for project automation
 - Poppler utilities `pdfinfo` and `pdftoppm` on `PATH` for metadata and covers
 - A current Chromium or Firefox browser
+- For the optional native desktop shell: WebKitGTK 4.1, GTK 3 and libsoup 3 development packages
+  (on Ubuntu: `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libsoup-3.0-dev`). Tauri 2 is built through
+  Cargo; the Tauri CLI is not required.
 
 ## Run
 
@@ -40,14 +43,51 @@ Useful recipes:
 - `just --list` — list recipes
 - `just backend-run` — run the debug daemon against the configured folders
 - `just frontend-dev` — run Vite with `/api` proxied to `http://127.0.0.1:7766`; run the daemon separately
-- `just test` — backend and frontend tests
-- `just check-backend` / `just check-frontend` — formatting, Clippy, TypeScript
-- `just backend-test` / `just frontend-test` — individual test suites
+- `just desktop-build` — build the Tauri desktop shell pointing at the backend URL
+- `just desktop-run` — build and open the desktop shell (the daemon must already be running)
+- `just desktop-smoke` — verify PDF.js canvas/worker in WebKitGTK against `BOOK_READER_URL`
+- `just test` — backend, frontend and desktop shell tests
+- `just check-backend` / `just check-frontend` / `just check-desktop` — formatting, Clippy, TypeScript
+- `just backend-test` / `just frontend-test` / `just desktop-test` — individual test suites
 - `just build` — debug daemon and production SPA
 
 Never point destructive tests at a configured library. Development and release checks use an isolated
 fixture under the ignored `backend/test-tmp/` with separate `books/`, `data/` and `cache/` folders
 and an unused port, then confirm `/api/health` reports that fixture before changing files.
+
+## Desktop shell
+
+M5 provides a small Tauri 2 window that loads the running Stacks daemon URL in the system WebKitGTK
+view. It does not bundle or auto-start the daemon.
+
+```sh
+just build
+just desktop-build
+# In one terminal (or via the optional systemd --user unit):
+just backend-run
+# In another terminal:
+just desktop-run
+```
+
+By default the window opens `http://127.0.0.1:7766/`. Override it with
+`BOOK_READER_URL=http://127.0.0.1:7795/read/1 just desktop-run` (full route allowed) or set
+`BOOK_READER_PORT=7795`. The shell binary is `desktop/target/release/stacks-desktop`; its window is
+titled Stacks and starts at 1440×900 with a 760×520 minimum.
+
+The optional user unit template is `desktop/systemd/stacks-backend.service`. Adjust its repository
+paths if needed, then:
+
+```sh
+mkdir -p ~/.config/systemd/user
+cp desktop/systemd/stacks-backend.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now stacks-backend.service
+```
+
+WebKitGTK was verified against a fixture reader: PDF.js loaded its module worker, rendered a
+non-blank canvas with a text layer, and redrew after zoom. On this Linux workstation environment
+the Electron fallback was not needed; the `just desktop-smoke` example repeats this check when
+given a running daemon and `BOOK_READER_URL` pointing at a reader route.
 
 ## What it does
 
@@ -83,8 +123,10 @@ by the loopback daemon.
 
 ## Known limitations
 
-- Local single-user browser app only. The native Tauri shell remains deferred; there is no mobile
-  app, multi-user mode or cross-device/sync service.
+- Local single-user app only. The Tauri native shell targets Linux WebKitGTK and requires the
+  daemon to be running (use the optional systemd user unit or start it manually); it does not ship a
+  bundled installer, auto-start daemon or menu bar. macOS/Windows desktop builds and mobile apps were
+  not tested. There is no multi-user mode or cross-device/sync service.
 - No full-text PDF search. Catalog search covers titles, authors and paths.
 - Obsidian support is limited to folder-link metadata, chapter mapping and `obsidian://` open/new
   URI handoff plus Markdown copy. Stacks cannot confirm whether Obsidian opened or created a file,
@@ -108,4 +150,6 @@ by the loopback daemon.
   local SQLite file, not encrypted.
 - Release verification did not inspect an actual Obsidian app window or confirm file creation by
   Obsidian. Browser handoff was observed only as an attempted `obsidian://` navigation with no
-  confirmed external handler; disposable-vault files were checked on disk directly.
+  confirmed external handler; disposable-vault files were checked on disk directly. The desktop
+  WebKitGTK verification covered catalog/reader rendering, PDF.js worker, canvas redraw and text
+  layer; Obsidian handoff from inside the Tauri window was not separately verified.

@@ -46,6 +46,26 @@ Open `docs/` as the project Obsidian vault. It is not the user's reading vault o
 
 ## Implementation notes
 
+- **M5 native shell (Tauri 2, Linux WebKitGTK).** `desktop/` is a separate Tauri 2 crate (Tauri
+  2.13.1, Tauri build 2.8.1) that creates one window programmatically and loads the running daemon
+  through `WebviewUrl::External`. `BOOK_READER_URL` takes precedence when set (http/https and a full
+  reader route are allowed); otherwise `BOOK_READER_PORT` selects `http://127.0.0.1:<port>/` and
+  defaults to 7766. Six unit tests cover precedence, blank values, port validation and scheme
+  rejection; invalid configuration exits with status 2 before opening the window. The shell does
+  not bundle or spawn the daemon or serve the SPA; `frontendDist` points to a tiny `desktop/web`
+  placeholder only because Tauri's codegen requires an asset directory, while all app assets and PDF
+  data come from the daemon. Window is titled Stacks, 1440×900 with 760×520 minimum, and uses a flat
+  paper/ink/burnt-sienna open-book icon matching the app palette. `just desktop-build` builds the
+  release binary, `just desktop-run` opens it, `just desktop-test` runs URL tests, and
+  `just desktop-smoke` runs the example harness; `just test` and `just check-desktop` include the
+  crate. The optional `desktop/systemd/stacks-backend.service` template runs the daemon separately;
+  no unit was installed or enabled during verification. On Linux WebKitGTK 2.52.6 (WebKit UA 60.5)
+  the smoke fixture reader loaded 3 pages, fetched `assets/pdf.worker.min-*.mjs`, produced 2 text
+  layer spans and non-blank PDF.js canvases (1224×1584 at 200%; one visible canvas 1407×1821 at
+  230% and 1618×2094 at 264% on later runs), all with `ok: true`; zooming redrew the canvas. The
+  release binary also launched and remained running with no stderr, while an `obsidian://` URL
+  exited 2 with a clear error. WebKitGTK succeeded, so the Electron fallback was not needed. Actual
+  Obsidian handoff inside the Tauri window and macOS/Windows desktop builds were not observed.
 - **P8 upgrade and release verification.** `run_reconcile` failures now include the error string in the
   `indexing` SSE frame (`{active:false,error}`), and `App` copies that into the catalog rail alert until a
   successful rescan clears it; previously async reconcile failures were only logged by the daemon. The reader

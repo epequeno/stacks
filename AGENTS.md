@@ -22,15 +22,19 @@ in `DECISIONS.md` as you make them.
   `git` for normal VCS work. Pass `--json` when parsing output. Commit per milestone with a short message. Fall
   back to `git` only for operations `git` doesn't support, then return to `git`.
 - **Observed verification.** Run the backend and curl endpoints; drive the UI in Chromium; report measured
-  numbers (PDF count, scan wall time, DB size, thumbnail throughput). Never report behavior you didn't see.
-- **No scope creep.** Features beyond `PLAN.md` go in `DECISIONS.md` as future notes, not code. M5 is deferred;
-  stop after M4 with the handoff report described in `PLAN.md` §9.
+  numbers (PDF count, scan wall time, DB size, thumbnail throughput). For native-shell changes, also exercise
+  the Tauri window under WebKitGTK and verify PDF.js canvas/worker rendering (`just desktop-smoke` with a
+  fixture backend). Never report behavior you didn't see.
+- **No scope creep.** Features beyond `PLAN.md` and the completed optional M5 native shell go in `DECISIONS.md`
+  as future notes, not code. Keep the web app and daemon independently runnable.
 
 ## Architecture constraints (summary; `PLAN.md` is authoritative)
 
 - Backend: Rust, single crate, HTTP daemon bound to `127.0.0.1`, owns SQLite (WAL, bundled `rusqlite`),
   filesystem watcher, hashing, thumbnails, and serves the built SPA.
 - Frontend: React + TypeScript + Vite SPA, no SSR framework, no heavy UI kit.
+- Desktop: Tauri 2 crate in `desktop/` loading the running daemon URL in system WebKitGTK; it does not
+  bundle or spawn the daemon. `BOOK_READER_URL` takes precedence over `BOOK_READER_PORT` (default 7766).
 - PDFs rendered with `pdfjs-dist` in the browser; covers generated server-side with `pdftoppm`.
 - Identity is the blake3 hash of file bytes, not path; history, reading state, and annotations attach to the
   hash.
@@ -43,10 +47,14 @@ in `DECISIONS.md` as you make them.
 PLAN.md            implementation brief
 DECISIONS.md       deviations and new choices
 justfile           project automation (build, test, run, dev)
-backend/           Rust crate
+backend/           Rust daemon crate
   src/               main, config, db, index, watch, thumbs, api, model
 frontend/          React + TS + Vite SPA
   src/               api, types, library/, activity/, reader/
+desktop/           Tauri 2 native shell crate (Linux WebKitGTK)
+  src/               URL resolution and window entrypoint
+  examples/          WebKitGTK PDF.js smoke harness
+  systemd/           optional user unit template
 ```
 
 ## Testing guidance
@@ -57,3 +65,6 @@ frontend/          React + TS + Vite SPA
 - Integration tests use a temp root with a handful of small PDFs. Never run destructive tests against the
   configured library.
 - Keep tests deterministic and isolated; they must be safe to run in any order.
+- Desktop unit tests cover backend URL/port resolution. The WebKitGTK smoke checks module worker loading,
+  non-blank PDF.js canvas rendering, text layer and zoom redraw against a running fixture daemon; it is not a
+  substitute for reviewing the actual window when changing shell chrome or navigation.

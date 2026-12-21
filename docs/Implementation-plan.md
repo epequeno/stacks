@@ -2,7 +2,7 @@
 
 [Project home](Home.md) · [Release checks](Release-checks.md)
 
-**Status: planned, not implemented.** This is the next iteration after the original M1–M4 handoff. It does not reopen the deferred native shell (M5). Start from the existing Rust daemon, React SPA, PDF.js viewer and SQLite sidecar. Keep the application runnable at the end of every phase.
+**Status: implemented (P1–P8).** This is the next iteration after the original M1–M4 handoff; the optional M5 native shell was implemented after P8 as a separate Tauri/WebKitGTK window crate. Start from the existing Rust daemon, React SPA, PDF.js viewer and SQLite sidecar. Keep the application runnable at the end of every phase.
 
 **Outcome:** Find a book in Catalog, resume it, mark a passage, write about it in the right Obsidian chapter, and follow a citation back without changing normal reading progress.
 

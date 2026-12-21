@@ -1,0 +1,19 @@
+# Optional systemd --user unit for the Stacks local daemon.
+# Adjust paths if the repository is checked out elsewhere.
+[Unit]
+Description=Stacks local book reader daemon
+After=default.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/code/book-reader
+Environment=BOOK_READER_BOOKS_DIR=%h/Books
+Environment=BOOK_READER_DATA_DIR=%h/.local/share/book-reader
+Environment=BOOK_READER_CACHE_DIR=%h/.cache/book-reader
+Environment=BOOK_READER_PORT=7766
+Environment=BOOK_READER_FRONTEND_DIST=%h/code/book-reader/frontend/dist
+ExecStart=%h/code/book-reader/backend/target/release/book-reader
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

@@ -32,13 +32,33 @@ frontend-test: frontend-install
 
 # Run Vite dev server (proxies /api to 127.0.0.1:7766)
 frontend-dev: frontend-install
-    cd frontend && npm run dev
+  cd frontend && npm run dev
+
+# Run desktop shell unit tests
+desktop-test:
+  cd desktop && cargo test
+
+# Build Tauri desktop shell (Linux WebKitGTK)
+desktop-build: frontend-build
+  cd desktop && cargo build --release
+
+# Run Tauri desktop shell against the configured backend URL
+desktop-run: frontend-build
+  cd desktop && cargo run --release
+
+# Verify PDF.js canvas/worker in WebKitGTK (set BOOK_READER_URL to a reader URL)
+desktop-smoke: frontend-build
+  cd desktop && cargo run --example webkit_smoke
 
 # Build backend and frontend
 build: backend-build frontend-build
 
 # Run all tests
-test: backend-test frontend-test
+test: backend-test frontend-test desktop-test
+
+# Format and lint desktop shell
+check-desktop:
+  cd desktop && cargo fmt --check && cargo clippy --all-targets -- -D warnings
 
 # Run backend against the configured books folder using the built frontend
 run: build
