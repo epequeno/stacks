@@ -1291,6 +1291,130 @@ mod tests {
     }
 
     #[test]
+    fn migration_v1_preserves_full_reading_data_marks_and_bookmarks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+            conn.execute_batch(V1_FULL_SCHEMA_FOR_TEST).unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+            conn.execute(
+                "INSERT INTO documents (id, hash, path, size, mtime_ms, pages, title, author, added_ms, last_seen_ms, missing_ms)
+                 VALUES (7, 'hash-seven', 'subject/old-book.pdf', 1234, 100, 220, 'Old Title', 'Old Author', 10, 20, NULL)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO events (id, doc_id, kind, ts_ms, detail) VALUES (1, 7, 'added', 10, NULL), (2, 7, 'opened', 30, NULL), (3, 7, 'progress', 40, '{\"page\":42}')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO reading_state (doc_id, page, offset, zoom, updated_ms) VALUES (7, 42, 0.375, 1.25, 40)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO ignored_files (path, size, mtime_ms, hash) VALUES ('duplicate.pdf', 12, 34, 'duplicate-hash')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO annotations (id, doc_id, kind, page, quads, color, text, anchor_x, anchor_y, created_ms, updated_ms) VALUES
+                 (10, 7, 'highlight', 42, '[[10,20,80,40]]', 'green', 'old excerpt', NULL, NULL, 50, 51),
+                 (11, 7, 'note', 42, NULL, NULL, 'old note', 10.0, 40.0, 60, 61),
+                 (12, 7, 'bookmark', 42, NULL, NULL, 'Marker', 0, 500, 70, 71)",
+                [],
+            )
+            .unwrap();
+        }
+
+        let db = Db::open(&path).unwrap();
+        let doc = db.document(7).unwrap().unwrap();
+        assert_eq!(doc.hash, "hash-seven");
+        assert_eq!(doc.path, "subject/old-book.pdf");
+        assert_eq!(doc.pages, Some(220));
+        assert_eq!(doc.title.as_deref(), Some("Old Title"));
+        assert_eq!(doc.author.as_deref(), Some("Old Author"));
+        let events = db.events_for_doc(7, 10).unwrap();
+        assert_eq!(events.len(), 3);
+        assert!(
+            events
+                .iter()
+                .any(|e| e.kind == "progress" && e.detail.is_some())
+        );
+        let state = db.reading_state(7).unwrap().unwrap();
+        assert_eq!(state.page, 42);
+        assert_eq!(state.offset, 0.375);
+        assert_eq!(state.zoom, Some(1.25));
+        let ignored = db.ignored_files_snapshot().unwrap();
+        assert_eq!(ignored.len(), 1);
+        assert_eq!(ignored[0].path, "duplicate.pdf");
+        assert_eq!(ignored[0].hash, "duplicate-hash");
+        let annotations = db.annotations_for_doc(7).unwrap();
+        assert_eq!(annotations.len(), 3);
+        let highlight = annotations.iter().find(|a| a.id == 10).unwrap();
+        assert_eq!(highlight.color.as_deref(), Some("green"));
+        assert_eq!(highlight.text.as_deref(), Some("old excerpt"));
+        assert_eq!(highlight.quads, Some(serde_json::json!([[10, 20, 80, 40]])));
+        let note = annotations.iter().find(|a| a.id == 11).unwrap();
+        assert_eq!(note.parent_id, Some(10));
+        assert_eq!(note.text.as_deref(), Some("old note"));
+        assert_eq!(note.anchor_x, Some(10.0));
+        assert_eq!(note.anchor_y, Some(40.0));
+        let bookmark = annotations.iter().find(|a| a.id == 12).unwrap();
+        assert_eq!(bookmark.kind, "bookmark");
+        assert_eq!(bookmark.anchor_x, Some(0.0));
+        assert_eq!(bookmark.anchor_y, Some(500.0));
+        assert_eq!(db.book_folder(7).unwrap(), None);
+
+        drop(db);
+        let conn = Connection::open(&path).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 3);
+    }
+
+    #[test]
+    fn future_schema_version_fails_without_resetting_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE documents (id INTEGER PRIMARY KEY, hash TEXT NOT NULL, path TEXT NOT NULL);
+                 INSERT INTO documents (id, hash, path) VALUES (1, 'keep', 'keep.pdf');",
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 4).unwrap();
+        }
+
+        assert!(Db::open(&path).is_err());
+
+        let conn = Connection::open(&path).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 4);
+        let kept: (String, String) = conn
+            .query_row("SELECT hash, path FROM documents WHERE id = 1", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(kept, ("keep".into(), "keep.pdf".into()));
+        let book_tables: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('book_folders', 'chapter_notes')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(book_tables, 0);
+    }
+
+    #[test]
     fn migration_v2_adds_chapter_mapping_tables_and_preserves_state() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("library.db");
@@ -1513,6 +1637,55 @@ mod tests {
         assert!(!db.delete_annotation(a.id).unwrap());
         assert_eq!(db.annotation_counts(id).unwrap().highlight, 0);
     }
+
+    const V1_FULL_SCHEMA_FOR_TEST: &str = r#"
+CREATE TABLE documents (
+  id INTEGER PRIMARY KEY,
+  hash TEXT NOT NULL UNIQUE,
+  path TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  mtime_ms INTEGER NOT NULL,
+  pages INTEGER,
+  title TEXT,
+  author TEXT,
+  added_ms INTEGER NOT NULL,
+  last_seen_ms INTEGER NOT NULL,
+  missing_ms INTEGER
+);
+CREATE TABLE events (
+  id INTEGER PRIMARY KEY,
+  doc_id INTEGER NOT NULL REFERENCES documents(id),
+  kind TEXT NOT NULL,
+  ts_ms INTEGER NOT NULL,
+  detail TEXT
+);
+CREATE TABLE reading_state (
+  doc_id INTEGER PRIMARY KEY REFERENCES documents(id),
+  page INTEGER NOT NULL,
+  offset REAL NOT NULL,
+  zoom REAL,
+  updated_ms INTEGER NOT NULL
+);
+CREATE TABLE ignored_files (
+  path TEXT PRIMARY KEY,
+  size INTEGER NOT NULL,
+  mtime_ms INTEGER NOT NULL,
+  hash TEXT NOT NULL
+);
+CREATE TABLE annotations (
+  id INTEGER PRIMARY KEY,
+  doc_id INTEGER NOT NULL REFERENCES documents(id),
+  kind TEXT NOT NULL,
+  page INTEGER NOT NULL,
+  quads TEXT,
+  color TEXT,
+  text TEXT,
+  anchor_x REAL,
+  anchor_y REAL,
+  created_ms INTEGER NOT NULL,
+  updated_ms INTEGER NOT NULL
+);
+"#;
 
     const V2_SCHEMA_FOR_TEST: &str = r#"
 CREATE TABLE documents (

@@ -808,6 +808,13 @@ export function Reader({
                 max={numPages || undefined}
                 value={pageInput}
                 onChange={(e) => setPageInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter") return;
+                  e.preventDefault();
+                  const n = Number(pageInput);
+                  if (Number.isFinite(n)) jumpToPage(n);
+                  else setPageInput(String(currentPage));
+                }}
                 onBlur={() => {
                   const n = Number(pageInput);
                   if (Number.isFinite(n) && n >= 1) jumpToPage(n);

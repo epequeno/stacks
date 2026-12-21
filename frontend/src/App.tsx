@@ -32,7 +32,14 @@ export default function App() {
     [],
   );
   useSse(
-    { doc: scheduleHealthRefresh, indexing: scheduleHealthRefresh },
+    {
+      doc: scheduleHealthRefresh,
+      indexing: (data) => {
+        if (data.error) setRescanError(data.error);
+        else if (!data.active) setRescanError(null);
+        scheduleHealthRefresh();
+      },
+    },
     { onReconnect: scheduleHealthRefresh },
   );
 

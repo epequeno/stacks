@@ -125,7 +125,7 @@ pub async fn run_reconcile(
         Ok(o) => o,
         Err(e) => {
             state.indexing.store(false, Ordering::SeqCst);
-            state.broadcast("indexing", json!({ "active": false }));
+            state.broadcast("indexing", json!({ "active": false, "error": e }));
             tracing::error!("{e}");
             return Err(e);
         }
@@ -168,4 +168,53 @@ pub async fn run_reconcile(
     state.indexing.store(false, Ordering::SeqCst);
     state.broadcast("indexing", json!({ "active": false }));
     Ok(Some(outcome))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn reconcile_failure_broadcasts_indexing_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let books_path = dir.path().join("not-a-directory");
+        std::fs::write(&books_path, b"file").unwrap();
+        let config = Arc::new(Config {
+            books_dir: books_path,
+            port: 0,
+            data_dir: dir.path().join("data"),
+            cache_dir: dir.path().join("cache"),
+            frontend_dist: None,
+        });
+        let db = Arc::new(Db::open_memory().unwrap());
+        let (tx, mut rx) = broadcast::channel(16);
+        let thumbs =
+            ThumbManager::start(db.clone(), config.cache_dir.join("thumbs"), tx.clone(), 1);
+        let state = AppState {
+            config,
+            db,
+            tx,
+            indexing: Arc::new(AtomicBool::new(false)),
+            thumbs,
+        };
+        let error = run_reconcile(&state, HashSet::new()).await.unwrap_err();
+        assert!(error.contains("reconcile failed"), "{error}");
+        let mut saw_active = false;
+        let mut saw_error = false;
+        while let Ok(message) = rx.try_recv() {
+            if message.event != "indexing" {
+                continue;
+            }
+            let data: serde_json::Value = serde_json::from_str(&message.data).unwrap();
+            if data["active"] == json!(true) {
+                saw_active = true;
+            }
+            if data["active"] == json!(false) && data["error"] == json!(error) {
+                saw_error = true;
+            }
+        }
+        assert!(saw_active);
+        assert!(saw_error);
+        assert!(!state.indexing.load(Ordering::SeqCst));
+    }
 }

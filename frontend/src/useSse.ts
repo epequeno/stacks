@@ -5,7 +5,7 @@ export interface SseEventMap {
   doc: DocumentSummary;
   thumb: { doc_id: number };
   activity: ActivityEvent;
-  indexing: { active: boolean };
+  indexing: { active: boolean; error?: string };
 }
 
 type SseHandlers = { [K in keyof SseEventMap]?: (data: SseEventMap[K]) => void };

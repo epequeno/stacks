@@ -567,7 +567,7 @@ export function Library({ health }: { health: Health | null }) {
         scheduleSync();
         scheduleInspectorRefresh(ev.doc_id);
       },
-      indexing: (data: { active: boolean }) => {
+      indexing: (data: { active: boolean; error?: string }) => {
         if (!data.active) setSyncTick((n) => n + 1);
       },
     },

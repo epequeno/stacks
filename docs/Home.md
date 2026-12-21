@@ -13,9 +13,10 @@ Open this repository’s `docs/` folder with **Open folder as vault** in Obsidia
 
 These files live **outside** the vault at the repository root. Open them in the repository if Obsidian restricts navigation above the vault root.
 
-- [PLAN.md](../PLAN.md) — original M1–M4 brief, locked architecture, API and safety constraints.
-- [DECISIONS.md](../DECISIONS.md) — rationale, measured baseline and proposed changes.
-- [AGENTS.md](../AGENTS.md) — test-first workflow, `just` recipes, `git` and verification rules.
+- [README.md](../README.md) - run instructions, common `just` recipes and known limitations.
+- [PLAN.md](../PLAN.md) - original M1-M4 brief, locked architecture, API and safety constraints.
+- [DECISIONS.md](../DECISIONS.md) - rationale, measured baseline and proposed changes.
+- [AGENTS.md](../AGENTS.md) - test-first workflow, `just` recipes, `git` and verification rules.
 
 ## What belongs here
 
