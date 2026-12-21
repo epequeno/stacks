@@ -95,29 +95,6 @@ export default function App() {
   if (route.name === "reader" && route.docId != null) {
     return (
       <div className="app app-reader">
-        <header className="topbar">
-          <div className="topbar-left">
-            <Link to="/" className="brand">
-              Stacks
-            </Link>
-            <span className="brand-note">local books</span>
-          </div>
-          <div className="topbar-right">
-            {health && (
-              <span className="status" title={health.books_dir}>
-                {healthStatus}
-              </span>
-            )}
-            <button
-              type="button"
-              className="btn-quiet"
-              onClick={onRescan}
-              disabled={rescanState === "working"}
-            >
-              {rescanState === "working" ? "Rescanning…" : "Rescan"}
-            </button>
-          </div>
-        </header>
         <main className="reader-main">
           <Reader key={route.docId} docId={route.docId} />
         </main>

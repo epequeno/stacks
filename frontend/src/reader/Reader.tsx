@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { api } from "../api";
 import { errorMessage, displayTitle, formatBytes } from "../format";
+import { catalogReturnHref, readCatalogReturn } from "../library/returnState";
 import { Link } from "../router";
 import type { Annotation, DocumentDetail } from "../types";
 import { clamp, offsetToPdfY } from "./coords";
-import { resolveDestPage } from "./pdf";
+import { isEditableTarget } from "./keyboard";
 import {
   PdfViewer,
   type AnnotationPatch,
@@ -13,26 +14,42 @@ import {
   type PdfViewerHandle,
 } from "./PdfViewer";
 import { NotesPanel } from "./NotesPanel";
-import { TocPanel, type TocEntry } from "./TocPanel";
-
-interface OutlineNode {
-  title: string;
-  dest: string | unknown[] | null;
-  items?: OutlineNode[];
-}
+import { ReadingStateSaver } from "./save";
+import { resolveOutline, type RawOutlineNode, type TocEntry } from "./toc";
+import { TocPanel } from "./TocPanel";
+import {
+  fromSavedZoom,
+  persistedZoom,
+  steppedZoom,
+  type ZoomMode,
+} from "./zoom";
 
 function sortAnnotations(list: Annotation[]): Annotation[] {
   return [...list].sort((a, b) => a.page - b.page || a.created_ms - b.created_ms || a.id - b.id);
+}
+
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() =>
+    typeof window !== "undefined" ? window.matchMedia(query).matches : false,
+  );
+  useEffect(() => {
+    const media = window.matchMedia(query);
+    const update = () => setMatches(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, [query]);
+  return matches;
 }
 
 export function Reader({ docId }: { docId: number }) {
   const [doc, setDoc] = useState<DocumentDetail | null>(null);
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [initial, setInitial] = useState({ page: 1, offset: 0 });
-  const [zoom, setZoom] = useState<number | null>(null);
+  const [zoom, setZoom] = useState<ZoomMode>("fit-width");
   const [effectiveScale, setEffectiveScale] = useState(1);
-  const [metrics, setMetrics] = useState({ fitWidth: 1, fitPage: 1 });
   const [numPages, setNumPages] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageInput, setPageInput] = useState("1");
@@ -44,20 +61,33 @@ export function Reader({ docId }: { docId: number }) {
   const [bookmarkOpen, setBookmarkOpen] = useState(false);
   const [bookmarkLabel, setBookmarkLabel] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
+  const narrow = useMediaQuery("(max-width: 900px)");
+  const [backHref] = useState(() => catalogReturnHref(readCatalogReturn(), docId));
 
   const viewerRef = useRef<PdfViewerHandle>(null);
   const pageRef = useRef(1);
   const offsetRef = useRef(0);
-  const zoomRef = useRef<number | null>(null);
-  const effectiveScaleRef = useRef(1);
+  const zoomRef = useRef<ZoomMode>("fit-width");
   const metricsRef = useRef({ fitWidth: 1, fitPage: 1 });
   const readyRef = useRef(false);
-  const dirtyRef = useRef(false);
   const lastSavedPageRef = useRef(1);
+  const lastAtEndRef = useRef(false);
+  const saver = useMemo(
+    () =>
+      new ReadingStateSaver(async (state) => {
+        await api.putState(docId, state);
+      }),
+    [docId],
+  );
 
-  // Load document, saved reading state, and annotations.
+  // Load document, saved reading state, and annotations. Saving stays inactive
+  // until this succeeds so loading defaults are never persisted.
   useEffect(() => {
     let cancelled = false;
+    readyRef.current = false;
+    setReady(false);
+    setLoadError(null);
+    saver.deactivate();
     Promise.all([api.doc(docId), api.getState(docId), api.annotations(docId)])
       .then(([d, state, anns]) => {
         if (cancelled) return;
@@ -65,49 +95,43 @@ export function Reader({ docId }: { docId: number }) {
         const page = state?.page ?? 1;
         const offset = state?.offset ?? 0;
         const savedZoom = state?.zoom ?? null;
+        const zoomMode = fromSavedZoom(savedZoom);
         setInitial({ page, offset });
-        setZoom(savedZoom);
-        zoomRef.current = savedZoom;
+        setZoom(zoomMode);
+        zoomRef.current = zoomMode;
         pageRef.current = page;
         offsetRef.current = offset;
         lastSavedPageRef.current = page;
         setCurrentPage(page);
         setPageInput(String(page));
         setAnnotations(sortAnnotations(anns));
+        saver.activate({ page, offset, zoom: savedZoom });
         readyRef.current = true;
         setReady(true);
       })
       .catch((e) => {
         if (!cancelled) setLoadError(errorMessage(e));
       });
-    api.opened(docId).catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [docId]);
+  }, [docId, loadAttempt, saver]);
 
-  const saveState = useCallback(async () => {
-    if (!readyRef.current) return;
-    try {
-      await api.putState(docId, {
-        page: pageRef.current,
-        offset: offsetRef.current,
-        zoom: zoomRef.current,
-      });
-      dirtyRef.current = false;
-    } catch {
-      // keep dirty so the next tick retries
-    }
+  // opened is once per reader session; load errors and PDF retries do not repeat it.
+  useEffect(() => {
+    api.opened(docId).catch(() => {});
   }, [docId]);
 
   const changeZoom = useCallback(
-    (value: number | null) => {
-      zoomRef.current = value;
-      setZoom(value);
-      dirtyRef.current = true;
-      void saveState();
+    (mode: ZoomMode) => {
+      zoomRef.current = mode;
+      setZoom(mode);
+      saver.update({
+        zoom: persistedZoom(mode, metricsRef.current.fitWidth, metricsRef.current.fitPage),
+      });
+      void saver.flush();
     },
-    [saveState],
+    [saver],
   );
 
   const onPosition = useCallback(
@@ -115,61 +139,61 @@ export function Reader({ docId }: { docId: number }) {
       if (!readyRef.current) return;
       pageRef.current = page;
       offsetRef.current = offset;
-      dirtyRef.current = true;
-      if (page !== lastSavedPageRef.current) {
+      saver.update({ page, offset });
+      const pageChanged = page !== lastSavedPageRef.current;
+      if (pageChanged) {
         lastSavedPageRef.current = page;
         setCurrentPage(page);
         setPageInput(String(page));
-        void saveState();
       }
+      const atEnd = numPages > 0 && page >= numPages && offset >= 0.95;
+      if (pageChanged || (atEnd && !lastAtEndRef.current)) {
+        if (atEnd) lastAtEndRef.current = true;
+        void saver.flush();
+      }
+      if (!atEnd) lastAtEndRef.current = false;
     },
-    [saveState],
+    [saver, numPages],
   );
 
   useEffect(() => {
     if (!ready) return;
     const timer = window.setInterval(() => {
-      if (dirtyRef.current) void saveState();
+      if (saver.hasPending()) void saver.flush();
     }, 15000);
     return () => window.clearInterval(timer);
-  }, [ready, saveState]);
+  }, [ready, saver]);
 
   useEffect(() => {
     if (!ready) return;
-    const onVis = () => {
-      if (document.visibilityState === "hidden") void saveState();
+    const flush = () => {
+      if (saver.hasPending()) void saver.flush();
     };
-    const onPageHide = () => void saveState();
+    const onVis = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    const onPageHide = () => flush();
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener("pagehide", onPageHide);
     return () => {
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("pagehide", onPageHide);
-      void saveState();
+      flush();
     };
-  }, [ready, saveState]);
+  }, [ready, saver]);
 
   useEffect(() => {
     if (!pdfDoc) return;
     let cancelled = false;
     const run = async () => {
-      const outline = (await pdfDoc.getOutline()) as OutlineNode[] | null;
-      if (!outline || cancelled) {
-        if (!cancelled) setToc([]);
+      const outline = (await pdfDoc.getOutline()) as RawOutlineNode[] | null;
+      if (cancelled) return;
+      if (!outline) {
+        setToc([]);
         return;
       }
-      const flat: TocEntry[] = [];
-      const walk = async (items: OutlineNode[], depth: number) => {
-        for (const item of items) {
-          if (cancelled) return;
-          let page: number | null = null;
-          if (item.dest != null) page = await resolveDestPage(pdfDoc, item.dest);
-          flat.push({ title: item.title || "Untitled", page, depth });
-          if (item.items && item.items.length > 0) await walk(item.items, depth + 1);
-        }
-      };
-      await walk(outline, 0);
-      if (!cancelled) setToc(flat);
+      const entries = await resolveOutline(pdfDoc, outline);
+      if (!cancelled) setToc(entries);
     };
     run().catch(() => {
       if (!cancelled) setToc([]);
@@ -181,13 +205,17 @@ export function Reader({ docId }: { docId: number }) {
 
   const onMetrics = useCallback((fitWidth: number, fitPage: number) => {
     metricsRef.current = { fitWidth, fitPage };
-    setMetrics({ fitWidth, fitPage });
   }, []);
 
-  const onEffectiveScale = useCallback((scale: number) => {
-    effectiveScaleRef.current = scale;
-    setEffectiveScale(scale);
-  }, []);
+  const onEffectiveScale = useCallback(
+    (scale: number) => {
+      setEffectiveScale(scale);
+      if (readyRef.current && zoomRef.current === "fit-page") {
+        saver.update({ zoom: scale });
+      }
+    },
+    [saver],
+  );
 
   const onPdfDoc = useCallback((d: PDFDocumentProxy) => setPdfDoc(d), []);
   const onPageCount = useCallback((count: number) => setNumPages(count), []);
@@ -278,31 +306,64 @@ export function Reader({ docId }: { docId: number }) {
   };
 
   const zoomIn = useCallback(() => {
-    changeZoom(clamp(effectiveScaleRef.current * 1.15, 0.5, 4));
+    changeZoom(
+      steppedZoom(
+        zoomRef.current,
+        1.15,
+        metricsRef.current.fitWidth,
+        metricsRef.current.fitPage,
+      ),
+    );
   }, [changeZoom]);
 
   const zoomOut = useCallback(() => {
-    changeZoom(clamp(effectiveScaleRef.current / 1.15, 0.5, 4));
+    changeZoom(
+      steppedZoom(
+        zoomRef.current,
+        1 / 1.15,
+        metricsRef.current.fitWidth,
+        metricsRef.current.fitPage,
+      ),
+    );
   }, [changeZoom]);
+
+  const toggleToc = useCallback(() => {
+    setShowToc((prev) => {
+      const next = !prev;
+      if (next && narrow) setShowNotes(false);
+      return next;
+    });
+  }, [narrow]);
+
+  const toggleNotes = useCallback(() => {
+    setShowNotes((prev) => {
+      const next = !prev;
+      if (next && narrow) setShowToc(false);
+      return next;
+    });
+  }, [narrow]);
+
+  useEffect(() => {
+    if (narrow && showToc && showNotes) setShowNotes(false);
+  }, [narrow, showToc, showNotes]);
 
   // Keyboard navigation.
   useEffect(() => {
     if (!ready) return;
     const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable)
-      ) {
+      if (isEditableTarget(e.target)) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "Escape") {
+        if (bookmarkOpen) setBookmarkOpen(false);
+        else if (narrow && showToc) setShowToc(false);
+        else if (narrow && showNotes) setShowNotes(false);
+        else return;
+        e.preventDefault();
         return;
       }
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
       const step = (delta: number) => {
         const targetPage = clamp(pageRef.current + delta, 1, Math.max(1, numPages));
-        viewerRef.current?.jumpToPage(targetPage, 0);
+        jumpToPage(targetPage);
       };
       switch (e.key) {
         case "ArrowRight":
@@ -314,10 +375,10 @@ export function Reader({ docId }: { docId: number }) {
           step(-1);
           break;
         case "Home":
-          viewerRef.current?.jumpToPage(1, 0);
+          jumpToPage(1);
           break;
         case "End":
-          viewerRef.current?.jumpToPage(numPages, 0);
+          jumpToPage(numPages);
           break;
         case "+":
         case "=":
@@ -327,7 +388,10 @@ export function Reader({ docId }: { docId: number }) {
           zoomOut();
           break;
         case "t":
-          setShowToc((v) => !v);
+          toggleToc();
+          break;
+        case "n":
+          toggleNotes();
           break;
         default:
           return;
@@ -336,16 +400,37 @@ export function Reader({ docId }: { docId: number }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [ready, numPages, zoomIn, zoomOut]);
+  }, [
+    ready,
+    numPages,
+    zoomIn,
+    zoomOut,
+    jumpToPage,
+    toggleToc,
+    toggleNotes,
+    narrow,
+    bookmarkOpen,
+    showToc,
+    showNotes,
+  ]);
 
   if (loadError) {
     return (
-      <section className="empty-state">
+      <section className="empty-state reader-error-state">
         <h1>Could not open this book</h1>
         <p>{loadError}</p>
-        <Link to="/" className="btn">
-          Back to library
-        </Link>
+        <div className="reader-recovery-actions">
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setLoadAttempt((n) => n + 1)}
+          >
+            Try again
+          </button>
+          <Link to={backHref} className="btn-quiet">
+            Back to library
+          </Link>
+        </div>
       </section>
     );
   }
@@ -360,7 +445,7 @@ export function Reader({ docId }: { docId: number }) {
     <div className="reader">
       <div className="reader-toolbar">
         <div className="reader-title-group">
-          <Link to="/" className="back-link" aria-label="Back to library">
+          <Link to={backHref} className="back-link" aria-label="Back to library">
             ← Library
           </Link>
           <div>
@@ -405,16 +490,17 @@ export function Reader({ docId }: { docId: number }) {
           <div className="zoom-group" role="group" aria-label="Zoom">
             <button
               type="button"
-              className={`btn-quiet${zoom === null ? " active" : ""}`}
-              aria-pressed={zoom === null}
-              onClick={() => changeZoom(null)}
+              className={`btn-quiet${zoom === "fit-width" ? " active" : ""}`}
+              aria-pressed={zoom === "fit-width"}
+              onClick={() => changeZoom("fit-width")}
             >
               Fit width
             </button>
             <button
               type="button"
-              className="btn-quiet"
-              onClick={() => changeZoom(clamp(metrics.fitPage, 0.5, 4))}
+              className={`btn-quiet${zoom === "fit-page" ? " active" : ""}`}
+              aria-pressed={zoom === "fit-page"}
+              onClick={() => changeZoom("fit-page")}
             >
               Fit page
             </button>
@@ -434,7 +520,7 @@ export function Reader({ docId }: { docId: number }) {
               type="button"
               className={`btn-quiet${showToc ? " active" : ""}`}
               aria-pressed={showToc}
-              onClick={() => setShowToc((v) => !v)}
+              onClick={toggleToc}
             >
               Contents
             </button>
@@ -442,7 +528,7 @@ export function Reader({ docId }: { docId: number }) {
               type="button"
               className={`btn-quiet${showNotes ? " active" : ""}`}
               aria-pressed={showNotes}
-              onClick={() => setShowNotes((v) => !v)}
+              onClick={toggleNotes}
             >
               Notes
             </button>
@@ -492,7 +578,10 @@ export function Reader({ docId }: { docId: number }) {
 
       {doc.missing && (
         <div className="error-banner reader-banner" role="alert">
-          This file is missing from disk. Reading state and annotations are preserved.
+          <span>This file is missing from disk. Reading state and annotations are preserved.</span>
+          <Link to={backHref} className="btn-quiet">
+            Back to library
+          </Link>
         </div>
       )}
       {actionError && (
@@ -506,7 +595,12 @@ export function Reader({ docId }: { docId: number }) {
 
       <div className="reader-body">
         {showToc && (
-          <TocPanel entries={toc} currentPage={currentPage} onJump={jumpToPage} />
+          <TocPanel
+            entries={toc}
+            currentPage={currentPage}
+            onJump={jumpToPage}
+            onClose={() => setShowToc(false)}
+          />
         )}
         <PdfViewer
           ref={viewerRef}
@@ -515,11 +609,13 @@ export function Reader({ docId }: { docId: number }) {
           initialOffset={initial.offset}
           zoom={zoom}
           annotations={annotations}
+          missing={doc.missing}
           onPosition={onPosition}
           onMetrics={onMetrics}
           onPdfDoc={onPdfDoc}
           onPageCount={onPageCount}
           onEffectiveScale={onEffectiveScale}
+          onNavigatePage={jumpToPage}
           onCreateAnnotation={onCreateAnnotation}
           onUpdateAnnotation={onUpdateAnnotation}
           onDeleteAnnotation={onDeleteAnnotation}
@@ -531,6 +627,7 @@ export function Reader({ docId }: { docId: number }) {
             onJump={jumpToAnnotation}
             onCreateNote={onCreateNote}
             onDelete={onDeleteAnnotation}
+            onClose={() => setShowNotes(false)}
           />
         )}
       </div>

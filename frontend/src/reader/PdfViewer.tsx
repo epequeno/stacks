@@ -26,6 +26,15 @@ import {
   quadToCssRect,
 } from "./coords";
 import { resolveDestPage } from "./pdf";
+import {
+  ANCHOR_INSET,
+  layoutPages,
+  positionForScroll,
+  scrollTopForPosition,
+  type PageSize,
+  type ScrollMetrics,
+} from "./position";
+import { effectiveScale as resolveZoomScale, type ZoomMode } from "./zoom";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -74,13 +83,15 @@ export interface PdfViewerProps {
   docId: number;
   initialPage: number;
   initialOffset: number;
-  zoom: number | null;
+  zoom: ZoomMode;
   annotations: Annotation[];
+  missing?: boolean;
   onPosition(page: number, offset: number): void;
   onMetrics(fitWidth: number, fitPage: number): void;
   onPdfDoc(doc: PDFDocumentProxy): void;
   onPageCount(count: number): void;
   onEffectiveScale(scale: number): void;
+  onNavigatePage(page: number): void;
   onCreateAnnotation(body: NewAnnotation): Promise<void>;
   onUpdateAnnotation(id: number, patch: AnnotationPatch): Promise<void>;
   onDeleteAnnotation(id: number): Promise<void>;
@@ -115,6 +126,8 @@ interface PageLink {
 }
 
 const MAX_CANVAS_PIXELS = 16_000_000;
+const PDF_PADDING_TOP = 24;
+const PDF_PAGE_GAP = 20;
 
 function PageView({
   num,
@@ -356,11 +369,13 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     initialOffset,
     zoom,
     annotations,
+    missing = false,
     onPosition,
     onMetrics,
     onPdfDoc,
     onPageCount,
     onEffectiveScale,
+    onNavigatePage,
     onCreateAnnotation,
     onUpdateAnnotation,
     onDeleteAnnotation,
@@ -379,16 +394,24 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const [selection, setSelection] = useState<SelectionInfo | null>(null);
   const [selectedAnn, setSelectedAnn] = useState<SelectedAnnotationInfo | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   const currentRef = useRef({ page: initialPage, offset: initialOffset });
   const lastReportedRef = useRef({ page: 0, offset: -1 });
   const rafRef = useRef<number | null>(null);
   const lastScaleRef = useRef<number | null>(null);
 
-  // Load the PDF document.
+  // Load the PDF document and its page sizes up front so mixed-size layouts
+  // and restored positions are exact before pages become visible.
   useEffect(() => {
     let cancelled = false;
     let loadedDoc: PDFDocumentProxy | null = null;
+    setError(null);
+    setRestored(false);
+    setPdfDoc(null);
+    setNumPages(0);
+    setDims({});
+    setDefaultDims(null);
     const task = pdfjsLib.getDocument({
       url: api.fileUrl(docId),
       cMapUrl: "/pdfjs/cmaps/",
@@ -402,10 +425,19 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
           return;
         }
         loadedDoc = doc;
-        const first = await doc.getPage(1);
-        const vp = first.getViewport({ scale: 1 });
-        if (cancelled) return;
-        setDefaultDims({ width: vp.width, height: vp.height });
+        const allDims: Record<number, Dims> = {};
+        let firstDims: Dims | null = null;
+        for (let n = 1; n <= doc.numPages; n++) {
+          const page = await doc.getPage(n);
+          if (cancelled) return;
+          const vp = page.getViewport({ scale: 1 });
+          const pageDims = { width: vp.width, height: vp.height };
+          allDims[n] = pageDims;
+          if (n === 1) firstDims = pageDims;
+        }
+        if (cancelled || !firstDims) return;
+        setDims(allDims);
+        setDefaultDims(firstDims);
         setNumPages(doc.numPages);
         setPdfDoc(doc);
         onPdfDoc(doc);
@@ -420,7 +452,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       void task.destroy();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [docId]);
+  }, [docId, loadAttempt]);
 
   // Track container size for fit-width / fit-page.
   useEffect(() => {
@@ -450,7 +482,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     );
   }, [defaultDims, viewSize.width, viewSize.height]);
 
-  const effectiveScale = zoom ?? fitWidthScale;
+  const effectiveScale = resolveZoomScale(zoom, fitWidthScale, fitPageScale);
 
   useEffect(() => {
     onMetrics(fitWidthScale, fitPageScale);
@@ -479,22 +511,50 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     [dims, defaultDims],
   );
 
+  const pageSizes = useMemo<PageSize[]>(
+    () =>
+      Array.from({ length: numPages }, (_, index) => {
+        const page = index + 1;
+        const d = dimsFor(page);
+        return { page, width: d.width, height: d.height };
+      }),
+    [numPages, dimsFor],
+  );
+
+  const pageBoxes = useMemo(
+    () => layoutPages(pageSizes, effectiveScale, PDF_PAGE_GAP, PDF_PADDING_TOP),
+    [pageSizes, effectiveScale],
+  );
+
+  const measureMetrics = useCallback(
+    (container: HTMLDivElement): ScrollMetrics => ({
+      scrollTop: container.scrollTop,
+      clientHeight: container.clientHeight,
+      scrollHeight: Math.max(container.clientHeight, container.scrollHeight),
+    }),
+    [],
+  );
+
   const jumpToPage = useCallback(
     (page: number, offset = 0) => {
       const container = scrollRef.current;
       if (!container || numPages === 0) return;
       const target = clamp(Math.round(page), 1, numPages);
-      const el = pageRefs.current.get(target);
-      if (!el) return;
-      const cRect = container.getBoundingClientRect();
-      const eRect = el.getBoundingClientRect();
-      const top = eRect.top - cRect.top + container.scrollTop;
-      container.scrollTop = Math.max(
-        0,
-        top + clamp(offset, 0, 1) * eRect.height,
+      const metrics = measureMetrics(container);
+      const scrollTop = scrollTopForPosition(
+        pageBoxes,
+        { page: target, offset: clamp(offset, 0, 1) },
+        metrics,
+        ANCHOR_INSET,
+      );
+      container.scrollTop = scrollTop;
+      currentRef.current = positionForScroll(
+        pageBoxes,
+        { ...metrics, scrollTop: container.scrollTop },
+        ANCHOR_INSET,
       );
     },
-    [numPages],
+    [numPages, pageBoxes, measureMetrics],
   );
 
   useImperativeHandle(
@@ -541,7 +601,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       lastScaleRef.current = effectiveScale;
       return;
     }
-    if (lastScaleRef.current !== effectiveScale) {
+    if (Math.abs(lastScaleRef.current - effectiveScale) > 1e-6) {
       lastScaleRef.current = effectiveScale;
       const anchor = currentRef.current;
       jumpToPage(anchor.page, anchor.offset);
@@ -551,27 +611,18 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const computePosition = useCallback(() => {
     const container = scrollRef.current;
     if (!container || numPages === 0) return;
-    const cRect = container.getBoundingClientRect();
-    const probe = cRect.top + 8;
-    let page = numPages;
-    let offset = 0;
-    for (let n = 1; n <= numPages; n++) {
-      const el = pageRefs.current.get(n);
-      if (!el) continue;
-      const r = el.getBoundingClientRect();
-      if (r.bottom > probe) {
-        page = n;
-        offset = clamp((probe - r.top) / Math.max(1, r.height), 0, 1);
-        break;
-      }
-    }
-    currentRef.current = { page, offset };
+    const pos = positionForScroll(
+      pageBoxes,
+      measureMetrics(container),
+      ANCHOR_INSET,
+    );
+    currentRef.current = pos;
     const prev = lastReportedRef.current;
-    if (prev.page !== page || Math.abs(prev.offset - offset) > 0.005) {
-      lastReportedRef.current = { page, offset };
-      onPosition(page, offset);
+    if (prev.page !== pos.page || Math.abs(prev.offset - pos.offset) > 0.001) {
+      lastReportedRef.current = { page: pos.page, offset: pos.offset };
+      onPosition(pos.page, pos.offset);
     }
-  }, [numPages, onPosition]);
+  }, [numPages, pageBoxes, measureMetrics, onPosition]);
 
   const onScroll = useCallback(() => {
     if (rafRef.current != null) return;
@@ -701,14 +752,37 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       ref={scrollRef}
       className="pdf-scroll"
       onScroll={onScroll}
-      style={{ visibility: restored ? "visible" : "hidden" }}
       tabIndex={0}
       aria-label="PDF pages"
     >
-      {error && <div className="error-banner">{error}</div>}
+      {error && (
+        <div className="pdf-error-state" role="alert">
+          <h2>{missing ? "This PDF file is missing" : "Could not display this PDF"}</h2>
+          <p>
+            {missing
+              ? "The indexed file is no longer on disk. Restore it and retry, or return to the library."
+              : error}
+          </p>
+          <div className="pdf-error-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setError(null);
+                setLoadAttempt((n) => n + 1);
+              }}
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      )}
       {!error && !pdfDoc && <p className="muted pdf-loading">Loading PDF…</p>}
       {pdfDoc && defaultDims && (
-        <div className="pdf-pages">
+        <div
+          className="pdf-pages"
+          style={{ visibility: restored ? "visible" : "hidden" }}
+        >
           {pageNumbers.map((n) => {
             const d = dimsFor(n);
             return (
@@ -724,7 +798,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
                 onDims={onDims}
                 onSelection={setSelection}
                 onSelectAnnotation={handleSelectAnnotation}
-                onNavigatePage={(page) => jumpToPage(page, 0)}
+                onNavigatePage={onNavigatePage}
                 elRef={(el) => {
                   if (el) pageRefs.current.set(n, el);
                 }}

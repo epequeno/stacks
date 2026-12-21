@@ -32,6 +32,11 @@ import {
   scrollOffsetForAnchor,
   windowFetchSizes,
 } from "./paging";
+import {
+  matchesReturnLocation,
+  readCatalogReturn,
+  saveCatalogReturn,
+} from "./returnState";
 
 const PAGE = 60;
 
@@ -43,6 +48,7 @@ const SORT_LABELS: Record<LibrarySort, string> = {
 };
 
 type DetailsHandler = (id: number, opener: HTMLButtonElement) => void;
+type OpenHandler = (id: number) => void;
 
 interface CoverDoc {
   id: number;
@@ -85,10 +91,12 @@ function BookCard({
   doc,
   selected,
   onDetails,
+  onOpen,
 }: {
   doc: DocumentSummary;
   selected: boolean;
   onDetails: DetailsHandler;
+  onOpen: OpenHandler;
 }) {
   const title = displayTitle(doc.title, doc.path);
   const progress = docProgress(doc);
@@ -98,7 +106,12 @@ function BookCard({
       aria-current={selected ? "true" : undefined}
       data-doc-id={doc.id}
     >
-      <Link to={`/read/${doc.id}`} className="cover-link" aria-label={`Read ${title}`}>
+      <Link
+        to={`/read/${doc.id}`}
+        className="cover-link"
+        aria-label={`Read ${title}`}
+        onClick={() => onOpen(doc.id)}
+      >
         <div className="cover">
           <Cover doc={doc} />
           {progress != null && (
@@ -109,7 +122,12 @@ function BookCard({
         </div>
       </Link>
       <div className="book-meta">
-        <Link to={`/read/${doc.id}`} className="book-title" title={title}>
+        <Link
+          to={`/read/${doc.id}`}
+          className="book-title"
+          title={title}
+          onClick={() => onOpen(doc.id)}
+        >
           {title}
         </Link>
         <div className="book-author">{doc.author ?? dirLabel(doc.path.split("/").slice(0, -1).join("/"))}</div>
@@ -146,10 +164,12 @@ function BookRow({
   doc,
   selected,
   onDetails,
+  onOpen,
 }: {
   doc: DocumentSummary;
   selected: boolean;
   onDetails: DetailsHandler;
+  onOpen: OpenHandler;
 }) {
   const title = displayTitle(doc.title, doc.path);
   return (
@@ -162,7 +182,11 @@ function BookRow({
         <Cover doc={doc} />
       </div>
       <div className="row-main">
-        <Link to={`/read/${doc.id}`} className="book-title">
+        <Link
+          to={`/read/${doc.id}`}
+          className="book-title"
+          onClick={() => onOpen(doc.id)}
+        >
           {title}
         </Link>
         <div className="row-sub">
@@ -397,6 +421,8 @@ export function Library({ health }: { health: Health | null }) {
   const queryKeyRef = useRef(queryKey);
   queryKeyRef.current = queryKey;
   const lastQueryKey = useRef<string | null>(null);
+  const firstLoadRef = useRef(true);
+  const restoreScrollRef = useRef(false);
   const refreshTimer = useRef<number | undefined>(undefined);
   const inspectorTimer = useRef<number | undefined>(undefined);
   const indexing = health?.indexing ?? false;
@@ -446,10 +472,37 @@ export function Library({ health }: { health: Health | null }) {
     const run = async () => {
       try {
         if (!isSameQuery) {
-          const data = await api.library({ ...baseParams, limit: PAGE, offset: 0 });
-          if (cancelled || queryKeyRef.current !== requestKey) return;
-          setItems(data);
-          setHasMore(data.length === PAGE);
+          const saved = firstLoadRef.current ? readCatalogReturn() : null;
+          firstLoadRef.current = false;
+          const returning = matchesReturnLocation(
+            saved,
+            window.location.pathname,
+            window.location.search,
+          )
+            ? saved
+            : null;
+          const targetCount = returning ? Math.max(PAGE, returning.loadedCount) : PAGE;
+          if (targetCount <= PAGE) {
+            const data = await api.library({ ...baseParams, limit: PAGE, offset: 0 });
+            if (cancelled || queryKeyRef.current !== requestKey) return;
+            setItems(data);
+            setHasMore(data.length === PAGE);
+          } else {
+            const rows: DocumentSummary[] = [];
+            for (const size of windowFetchSizes(targetCount)) {
+              const page = await api.library({
+                ...baseParams,
+                limit: size,
+                offset: rows.length,
+              });
+              if (cancelled || queryKeyRef.current !== requestKey) return;
+              rows.push(...page);
+              if (page.length < size) break;
+            }
+            const result = finishLoadedWindow(rows, targetCount);
+            setItems(result.items);
+            setHasMore(result.hasMore);
+          }
         } else {
           // Reload every already-loaded row in API-sized chunks plus one sentinel.
           const targetCount = Math.max(PAGE, itemsRef.current.length);
@@ -533,6 +586,30 @@ export function Library({ health }: { health: Health | null }) {
     },
     [],
   );
+
+  useEffect(() => {
+    if (restoreScrollRef.current || loading) return;
+    restoreScrollRef.current = true;
+    const saved = readCatalogReturn();
+    if (
+      saved &&
+      saved.scrollY > 0 &&
+      items.length > 0 &&
+      matchesReturnLocation(saved, window.location.pathname, window.location.search)
+    ) {
+      window.requestAnimationFrame(() => window.scrollTo({ top: saved.scrollY }));
+    }
+  }, [loading, items.length]);
+
+  const openDocument = useCallback((docId: number) => {
+    saveCatalogReturn({
+      docId,
+      pathname: window.location.pathname,
+      search: window.location.search,
+      scrollY: window.scrollY,
+      loadedCount: itemsRef.current.length,
+    });
+  }, []);
 
   const loadMore = async () => {
     const requestedKey = queryKey;
@@ -714,6 +791,7 @@ export function Library({ health }: { health: Health | null }) {
               doc={doc}
               selected={selected === doc.id}
               onDetails={openDetails}
+              onOpen={openDocument}
             />
           ))}
         </div>
@@ -736,6 +814,7 @@ export function Library({ health }: { health: Health | null }) {
               doc={doc}
               selected={selected === doc.id}
               onDetails={openDetails}
+              onOpen={openDocument}
             />
           ))}
         </div>

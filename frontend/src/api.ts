@@ -86,7 +86,10 @@ export const api = {
 
   getState: (id: number) => request<ReadingState | null>(`/api/docs/${id}/state`),
   putState: (id: number, state: { page: number; offset: number; zoom: number | null }) =>
-    request<ReadingState>(`/api/docs/${id}/state`, jsonInit("PUT", state)),
+    request<ReadingState>(`/api/docs/${id}/state`, {
+      ...jsonInit("PUT", state),
+      keepalive: true,
+    }),
   opened: (id: number) =>
     request<void>(`/api/docs/${id}/opened`, { method: "POST" }),
 

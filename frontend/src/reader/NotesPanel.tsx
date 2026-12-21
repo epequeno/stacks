@@ -1,5 +1,6 @@
-import { useState } from "react";
-import type { Annotation } from "../types";
+ import { useState } from "react";
+ import type { Annotation } from "../types";
+ import { Icon } from "../catalog/Icon";
 
 function annKindLabel(kind: Annotation["kind"]): string {
   if (kind === "highlight") return "Highlight";
@@ -7,19 +8,21 @@ function annKindLabel(kind: Annotation["kind"]): string {
   return "Bookmark";
 }
 
-export function NotesPanel({
-  annotations,
-  currentPage,
-  onJump,
-  onCreateNote,
-  onDelete,
-}: {
-  annotations: Annotation[];
-  currentPage: number;
-  onJump: (ann: Annotation) => void;
-  onCreateNote: (page: number, text: string) => Promise<void>;
-  onDelete: (id: number) => Promise<void>;
-}) {
+ export function NotesPanel({
+   annotations,
+   currentPage,
+   onJump,
+   onCreateNote,
+   onDelete,
+   onClose,
+ }: {
+   annotations: Annotation[];
+   currentPage: number;
+   onJump: (ann: Annotation) => void;
+   onCreateNote: (page: number, text: string) => Promise<void>;
+   onDelete: (id: number) => Promise<void>;
+   onClose?: () => void;
+ }) {
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const sorted = [...annotations].sort(
@@ -38,9 +41,21 @@ export function NotesPanel({
     }
   };
 
-  return (
-    <aside className="reader-panel notes-panel" aria-label="Notes and highlights">
-      <h2>Notes &amp; marks</h2>
+   return (
+     <aside className="reader-panel notes-panel" aria-label="Notes and highlights">
+       <div className="panel-head">
+         <h2>Notes &amp; marks</h2>
+         {onClose && (
+           <button
+             type="button"
+             className="btn-quiet panel-close"
+             aria-label="Close notes"
+             onClick={onClose}
+           >
+             <Icon name="close" size={14} />
+           </button>
+         )}
+       </div>
       <div className="note-form">
         <label>
           <span>New note on page {currentPage}</span>
