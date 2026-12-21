@@ -4,6 +4,7 @@ import type {
   DirCount,
   DocumentDetail,
   DocumentSummary,
+  EventCursor,
   EventRow,
   Health,
   LibraryFilter,
@@ -36,6 +37,10 @@ function jsonInit(method: string, body: unknown): RequestInit {
   };
 }
 
+export interface ApiOptions {
+  signal?: AbortSignal;
+}
+
 export interface LibraryParams {
   sort: LibrarySort;
   dir?: string;
@@ -60,13 +65,24 @@ export const api = {
   },
 
   dirs: () => request<DirCount[]>("/api/dirs"),
-  doc: (id: number) => request<DocumentDetail>(`/api/docs/${id}`),
-  docEvents: (id: number, limit = 100) =>
-    request<EventRow[]>(`/api/docs/${id}/events?limit=${limit}`),
-  events: (limit = 100, beforeMs?: number) =>
-    request<ActivityEvent[]>(
-      `/api/events?limit=${limit}${beforeMs != null ? `&before_ms=${beforeMs}` : ""}`,
+  doc: (id: number, opts?: ApiOptions) =>
+    request<DocumentDetail>(
+      `/api/docs/${id}`,
+      opts?.signal ? { signal: opts.signal } : undefined,
     ),
+  docEvents: (id: number, limit = 100, opts?: ApiOptions) =>
+    request<EventRow[]>(
+      `/api/docs/${id}/events?limit=${limit}`,
+      opts?.signal ? { signal: opts.signal } : undefined,
+    ),
+  events: (limit = 100, cursor?: EventCursor) => {
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (cursor) {
+      qs.set("before_ms", String(cursor.before_ms));
+      qs.set("before_id", String(cursor.before_id));
+    }
+    return request<ActivityEvent[]>(`/api/events?${qs.toString()}`);
+  },
 
   getState: (id: number) => request<ReadingState | null>(`/api/docs/${id}/state`),
   putState: (id: number, state: { page: number; offset: number; zoom: number | null }) =>

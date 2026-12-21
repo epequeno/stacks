@@ -58,6 +58,11 @@ export interface ActivityEvent extends EventRow {
   doc_title: string;
 }
 
+export interface EventCursor {
+  before_ms: number;
+  before_id: number;
+}
+
 export type Quad = [number, number, number, number];
 
 export interface Annotation {

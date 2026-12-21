@@ -295,14 +295,19 @@ impl Db {
         &self,
         limit: i64,
         before_ms: Option<i64>,
+        before_id: Option<i64>,
     ) -> Result<Vec<ActivityEvent>> {
         let conn = self.conn.lock().unwrap();
         let sql = "SELECT e.id, e.doc_id, d.title, d.path, e.kind, e.ts_ms, e.detail
                    FROM events e JOIN documents d ON d.id = e.doc_id
-                   WHERE (?1 IS NULL OR e.ts_ms < ?1)
+                   WHERE (
+                       ?1 IS NULL
+                       OR e.ts_ms < ?1
+                       OR (?3 IS NOT NULL AND e.ts_ms = ?1 AND e.id < ?3)
+                   )
                    ORDER BY e.ts_ms DESC, e.id DESC LIMIT ?2";
         let mut stmt = conn.prepare(sql)?;
-        let rows = stmt.query_map(params![before_ms, limit.clamp(1, 500)], |r| {
+        let rows = stmt.query_map(params![before_ms, limit.clamp(1, 500), before_id], |r| {
             let title: Option<String> = r.get(2)?;
             let path: String = r.get(3)?;
             let detail: Option<String> = r.get(6)?;
@@ -745,6 +750,95 @@ mod tests {
         let dirs = db.dirs().unwrap();
         assert_eq!(dirs.iter().find(|d| d.path == "math").unwrap().count, 2);
         assert_eq!(dirs.iter().find(|d| d.path == "physics").unwrap().count, 1);
+    }
+
+    #[test]
+    fn library_matches_subject_paths_and_keeps_tied_pages_stable() {
+        let db = Db::open_memory().unwrap();
+        let ids = [
+            add_doc(&db, "h1", "math/algebra.pdf", 500, 1),
+            add_doc(&db, "h2", "math/geometry.pdf", 500, 2),
+            add_doc(&db, "h3", "mathematics/analysis.pdf", 500, 3),
+            add_doc(&db, "h4", "physics/mechanics.pdf", 500, 4),
+            add_doc(&db, "h5", "physics/optics.pdf", 500, 5),
+        ];
+        for id in ids {
+            db.update_document_metadata(id, None, Some("Same title"), None)
+                .unwrap();
+        }
+        let query = |dir: Option<&str>, sort: &str, limit: i64, offset: i64| LibraryQuery {
+            sort: sort.into(),
+            dir: dir.map(str::to_string),
+            q: None,
+            filter: "all".into(),
+            limit,
+            offset,
+        };
+
+        // "math" must not absorb the sibling whose name starts with the same letters.
+        let math = db
+            .library(&query(Some("math"), "recent_modified", 50, 0))
+            .unwrap();
+        assert_eq!(
+            math.iter().map(|d| d.path.as_str()).collect::<Vec<_>>(),
+            vec!["math/algebra.pdf", "math/geometry.pdf"]
+        );
+
+        // Equal sort keys use a deterministic path tie-break across page boundaries.
+        let full = db.library(&query(None, "title", 50, 0)).unwrap();
+        let mut paged = Vec::new();
+        for offset in [0, 2, 4] {
+            paged.extend(
+                db.library(&query(None, "title", 2, offset))
+                    .unwrap()
+                    .into_iter()
+                    .map(|d| d.id),
+            );
+        }
+        assert_eq!(paged, full.iter().map(|d| d.id).collect::<Vec<_>>());
+        assert_eq!(paged.len(), 5);
+
+        // Missing metadata remains representable and gets a filename fallback.
+        let bare = add_doc(&db, "h6", "misc/bare.pdf", 100, 6);
+        let row = db
+            .library(&query(Some("misc"), "title", 50, 0))
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap();
+        assert_eq!(row.id, bare);
+        assert!(row.title.is_none());
+        assert!(row.author.is_none());
+        assert_eq!(display_title(&row.title, &row.path), "bare");
+    }
+
+    #[test]
+    fn activity_cursor_handles_tied_timestamps() {
+        let db = Db::open_memory().unwrap();
+        let doc = add_doc(&db, "h", "a.pdf", 1, 1);
+        let a = db.add_event(doc, "added", 1_000, None).unwrap();
+        let b = db.add_event(doc, "progress", 1_000, None).unwrap();
+        let c = db.add_event(doc, "progress", 2_000, None).unwrap();
+        let d = db.add_event(doc, "progress", 2_000, None).unwrap();
+
+        let ids = |events: Vec<ActivityEvent>| {
+            events.into_iter().map(|event| event.id).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(db.activity_events(2, None, None).unwrap()), vec![d, c]);
+        // Pair cursor: continue inside the 2000ms tie group.
+        assert_eq!(
+            ids(db.activity_events(2, Some(2_000), Some(d)).unwrap()),
+            vec![c, b]
+        );
+        assert_eq!(
+            ids(db.activity_events(5, Some(2_000), Some(d)).unwrap()),
+            vec![c, b, a]
+        );
+        // Legacy timestamp-only cursor stays exclusive of the tied timestamp.
+        assert_eq!(
+            ids(db.activity_events(5, Some(2_000), None).unwrap()),
+            vec![b, a]
+        );
     }
 
     #[test]

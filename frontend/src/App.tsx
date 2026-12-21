@@ -30,7 +30,10 @@ export default function App() {
     },
     [],
   );
-  useSse({ doc: scheduleHealthRefresh, indexing: scheduleHealthRefresh });
+  useSse(
+    { doc: scheduleHealthRefresh, indexing: scheduleHealthRefresh },
+    { onReconnect: scheduleHealthRefresh },
+  );
 
   useEffect(() => {
     let timer: number | undefined;

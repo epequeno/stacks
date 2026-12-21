@@ -25,6 +25,13 @@ import {
   parseLibraryQuery,
   type LibraryQueryPatch,
 } from "./query";
+import { documentAction, readingProgressPercent } from "./document";
+import {
+  appendPageForQuery,
+  finishLoadedWindow,
+  scrollOffsetForAnchor,
+  windowFetchSizes,
+} from "./paging";
 
 const PAGE = 60;
 
@@ -89,6 +96,7 @@ function BookCard({
     <article
       className={`book-card${doc.missing ? " is-missing" : ""}${selected ? " is-selected" : ""}`}
       aria-current={selected ? "true" : undefined}
+      data-doc-id={doc.id}
     >
       <Link to={`/read/${doc.id}`} className="cover-link" aria-label={`Read ${title}`}>
         <div className="cover">
@@ -148,6 +156,7 @@ function BookRow({
     <div
       className={`book-row${doc.missing ? " is-missing" : ""}${selected ? " is-selected" : ""}`}
       aria-current={selected ? "true" : undefined}
+      data-doc-id={doc.id}
     >
       <div className="row-cover">
         <Cover doc={doc} />
@@ -179,29 +188,81 @@ function BookRow({
   );
 }
 
-function DetailDrawer({ id, onClose }: { id: number; onClose: () => void }) {
+interface ListAnchor {
+  id: number;
+  top: number;
+}
+
+function captureListAnchor(): ListAnchor | null {
+  const topbarBottom =
+    document.querySelector(".catalog-topbar")?.getBoundingClientRect().bottom ?? 0;
+  const nodes = Array.from(document.querySelectorAll<HTMLElement>("[data-doc-id]"));
+  for (const node of nodes) {
+    const rect = node.getBoundingClientRect();
+    if (rect.bottom > topbarBottom && rect.top < window.innerHeight) {
+      return { id: Number(node.dataset.docId), top: rect.top };
+    }
+  }
+  return null;
+}
+
+function restoreListAnchor(anchor: ListAnchor | null) {
+  if (!anchor) return;
+  window.requestAnimationFrame(() => {
+    const node = document.querySelector<HTMLElement>(`[data-doc-id="${anchor.id}"]`);
+    if (!node) return;
+    const top = Math.max(
+      0,
+      scrollOffsetForAnchor(anchor.top, node.getBoundingClientRect().top, window.scrollY),
+    );
+    window.scrollTo({ top });
+  });
+}
+
+function DetailDrawer({
+  id,
+  refreshTick,
+  onClose,
+}: {
+  id: number;
+  refreshTick: number;
+  onClose: () => void;
+}) {
   const [doc, setDoc] = useState<DocumentDetail | null>(null);
   const [events, setEvents] = useState<EventRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const lastIdRef = useRef<number | null>(null);
 
   useEffect(() => {
+    const controller = new AbortController();
     let cancelled = false;
-    setDoc(null);
-    setError(null);
-    Promise.all([api.doc(id), api.docEvents(id, 100)])
+    const idChanged = lastIdRef.current !== id;
+    lastIdRef.current = id;
+    if (idChanged) {
+      setDoc(null);
+      setEvents([]);
+      setError(null);
+    }
+    Promise.all([
+      api.doc(id, { signal: controller.signal }),
+      api.docEvents(id, 100, { signal: controller.signal }),
+    ])
       .then(([d, ev]) => {
         if (cancelled) return;
         setDoc(d);
         setEvents(ev);
+        setError(null);
       })
       .catch((e) => {
-        if (!cancelled) setError(errorMessage(e));
+        if (cancelled || (e as { name?: string }).name === "AbortError") return;
+        setError(errorMessage(e));
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [id]);
+  }, [id, refreshTick]);
 
   useEffect(() => {
     closeRef.current?.focus();
@@ -213,8 +274,10 @@ function DetailDrawer({ id, onClose }: { id: number; onClose: () => void }) {
   }, [onClose]);
 
   const title = doc ? displayTitle(doc.title, doc.path) : "Book details";
+  const action = doc ? documentAction(doc) : null;
+  const progress = doc ? readingProgressPercent(doc) : null;
   return (
-    <aside id="book-details" className="drawer" role="dialog" aria-label="Book details">
+    <aside id="book-details" className="drawer" aria-label="Book details">
       <div className="drawer-head">
         <h2>{title}</h2>
         <button ref={closeRef} type="button" className="btn-quiet" onClick={onClose}>
@@ -223,7 +286,7 @@ function DetailDrawer({ id, onClose }: { id: number; onClose: () => void }) {
       </div>
       {error && <p className="error-text">{error}</p>}
       {!doc && !error && <p className="muted">Loading…</p>}
-      {doc && (
+      {doc && action && (
         <div className="drawer-body">
           <div className="drawer-top">
             <div className="drawer-cover">
@@ -232,9 +295,20 @@ function DetailDrawer({ id, onClose }: { id: number; onClose: () => void }) {
             <div>
               <p className="drawer-author">{doc.author ?? "Unknown author"}</p>
               <p className="drawer-path">{doc.path}</p>
-              <Link to={`/read/${doc.id}`} className="btn">
-                Read
-              </Link>
+              {action.kind === "missing" ? (
+                <button type="button" className="btn" disabled>
+                  {action.label}
+                </button>
+              ) : (
+                <Link to={`/read/${doc.id}`} className="btn">
+                  {action.label}
+                </Link>
+              )}
+              {doc.missing && (
+                <p className="drawer-missing">
+                  File is missing from disk. History and annotations are still available.
+                </p>
+              )}
             </div>
           </div>
           <dl className="detail-grid">
@@ -261,6 +335,10 @@ function DetailDrawer({ id, onClose }: { id: number; onClose: () => void }) {
                   ? `Page ${doc.read_state.page}${doc.pages ? ` of ${doc.pages}` : ""}`
                   : "Not started"}
               </dd>
+            </div>
+            <div>
+              <dt>Progress</dt>
+              <dd>{progress != null ? `${Math.round(progress)}%` : "Not started"}</dd>
             </div>
             <div>
               <dt>Annotations</dt>
@@ -309,6 +387,7 @@ export function Library({ health }: { health: Health | null }) {
   const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [syncTick, setSyncTick] = useState(0);
+  const [inspectorTick, setInspectorTick] = useState(0);
 
   const headingRef = useRef<HTMLHeadingElement>(null);
   const openerRef = useRef<HTMLButtonElement | null>(null);
@@ -319,6 +398,7 @@ export function Library({ health }: { health: Health | null }) {
   queryKeyRef.current = queryKey;
   const lastQueryKey = useRef<string | null>(null);
   const refreshTimer = useRef<number | undefined>(undefined);
+  const inspectorTimer = useRef<number | undefined>(undefined);
   const indexing = health?.indexing ?? false;
 
   const updateParam = useCallback(
@@ -344,37 +424,60 @@ export function Library({ health }: { health: Health | null }) {
   }, [qInput, q, updateParam]);
 
   useEffect(() => {
+    const requestKey = queryKey;
+    const isSameQuery = lastQueryKey.current === requestKey;
+    lastQueryKey.current = requestKey;
     let cancelled = false;
-    setLoading(true);
-    setError(null);
-    const isSameQuery = lastQueryKey.current === queryKey;
-    lastQueryKey.current = queryKey;
+    const baseParams = {
+      sort,
+      filter,
+      dir: dir || undefined,
+      q: q || undefined,
+    };
     if (!isSameQuery) {
+      setLoading(true);
+      setError(null);
       setItems([]);
       setHasMore(false);
+      window.scrollTo({ top: 0 });
+    } else {
+      setError(null);
     }
-    const limit = isSameQuery ? Math.min(500, Math.max(PAGE, itemsRef.current.length)) : PAGE;
-    api
-      .library({
-        sort,
-        filter,
-        dir: dir || undefined,
-        q: q || undefined,
-        limit,
-        offset: 0,
-      })
-      .then((data) => {
-        if (cancelled) return;
-        setItems(data);
-        setHasMore(data.length === limit && limit % PAGE === 0);
-        if (!isSameQuery) window.scrollTo({ top: 0 });
-      })
-      .catch((e) => {
-        if (!cancelled) setError(errorMessage(e));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    const run = async () => {
+      try {
+        if (!isSameQuery) {
+          const data = await api.library({ ...baseParams, limit: PAGE, offset: 0 });
+          if (cancelled || queryKeyRef.current !== requestKey) return;
+          setItems(data);
+          setHasMore(data.length === PAGE);
+        } else {
+          // Reload every already-loaded row in API-sized chunks plus one sentinel.
+          const targetCount = Math.max(PAGE, itemsRef.current.length);
+          const rows: DocumentSummary[] = [];
+          for (const size of windowFetchSizes(targetCount)) {
+            const page = await api.library({
+              ...baseParams,
+              limit: size,
+              offset: rows.length,
+            });
+            if (cancelled || queryKeyRef.current !== requestKey) return;
+            rows.push(...page);
+            if (page.length < size) break;
+          }
+          const result = finishLoadedWindow(rows, targetCount);
+          const anchor = captureListAnchor();
+          setItems(result.items);
+          setHasMore(result.hasMore);
+          restoreListAnchor(anchor);
+        }
+      } catch (e) {
+        if (cancelled || queryKeyRef.current !== requestKey) return;
+        setError(errorMessage(e));
+      } finally {
+        if (!cancelled && queryKeyRef.current === requestKey) setLoading(false);
+      }
+    };
+    void run();
     return () => {
       cancelled = true;
     };
@@ -385,22 +488,48 @@ export function Library({ health }: { health: Health | null }) {
     refreshTimer.current = window.setTimeout(() => setSyncTick((n) => n + 1), 350);
   }, []);
 
-  useSse({
-    doc: () => scheduleSync(),
-    thumb: (data: { doc_id: number }) => {
-      setItems((prev) =>
-        prev.map((d) => (d.id === data.doc_id ? { ...d, has_thumb: true } : d)),
-      );
-      scheduleSync();
+  const scheduleInspectorRefresh = useCallback(
+    (docId: number) => {
+      if (selected !== docId) return;
+      window.clearTimeout(inspectorTimer.current);
+      inspectorTimer.current = window.setTimeout(() => setInspectorTick((n) => n + 1), 120);
     },
-    indexing: (data: { active: boolean }) => {
-      if (!data.active) setSyncTick((n) => n + 1);
+    [selected],
+  );
+
+  useSse(
+    {
+      doc: (summary) => {
+        scheduleSync();
+        scheduleInspectorRefresh(summary.id);
+      },
+      thumb: (data: { doc_id: number }) => {
+        setItems((prev) =>
+          prev.map((d) => (d.id === data.doc_id ? { ...d, has_thumb: true } : d)),
+        );
+        scheduleSync();
+        scheduleInspectorRefresh(data.doc_id);
+      },
+      activity: (ev) => {
+        scheduleSync();
+        scheduleInspectorRefresh(ev.doc_id);
+      },
+      indexing: (data: { active: boolean }) => {
+        if (!data.active) setSyncTick((n) => n + 1);
+      },
     },
-  });
+    {
+      onReconnect: () => {
+        scheduleSync();
+        setInspectorTick((n) => n + 1);
+      },
+    },
+  );
 
   useEffect(
     () => () => {
       window.clearTimeout(refreshTimer.current);
+      window.clearTimeout(inspectorTimer.current);
     },
     [],
   );
@@ -418,7 +547,9 @@ export function Library({ health }: { health: Health | null }) {
         offset: items.length,
       });
       if (queryKeyRef.current !== requestedKey) return;
-      setItems((prev) => [...prev, ...data]);
+      setItems((prev) =>
+        appendPageForQuery(queryKeyRef.current, requestedKey, prev, data),
+      );
       setHasMore(data.length === PAGE);
     } catch (e) {
       if (queryKeyRef.current === requestedKey) setError(errorMessage(e));
@@ -453,10 +584,12 @@ export function Library({ health }: { health: Health | null }) {
   const booksLabel = health
     ? health.books_dir.replace(/^\/home\/[^/]+\//, "~/")
     : "books";
+  const hasFilters = Boolean(q || dir || filter !== "all");
 
   return (
-    <div className="library-page">
-      <section className="library-head">
+    <div className={`library-page${selected != null ? " has-inspector" : ""}`}>
+      <div className="library-results">
+        <section className="library-head">
         <div>
           <h1 ref={headingRef} tabIndex={-1}>
             Library
@@ -543,7 +676,13 @@ export function Library({ health }: { health: Health | null }) {
 
       {!error && !loading && items.length === 0 && (
         <section className="empty-state">
-          <h2>{indexing ? "Indexing your books" : "No books here yet"}</h2>
+          <h2>
+            {indexing
+              ? "Indexing your books"
+              : hasFilters
+                ? "No matching books"
+                : "No books here yet"}
+          </h2>
           <p>
             {indexing
               ? "Walking the books folder and reading PDFs. This list updates when indexing finishes."
@@ -553,7 +692,7 @@ export function Library({ health }: { health: Health | null }) {
                   ? "Nothing matches that search or subject. Clear the filters to see everything."
                   : "Drop PDFs into the books folder or point BOOK_READER_BOOKS_DIR at a library, then rescan."}
           </p>
-          {(q || dir || filter !== "all") && (
+          {hasFilters && (
             <button
               type="button"
               className="btn"
@@ -616,7 +755,14 @@ export function Library({ health }: { health: Health | null }) {
         </div>
       )}
 
-      {selected != null && <DetailDrawer id={selected} onClose={closeDetails} />}
+      </div>
+      {selected != null && (
+        <DetailDrawer
+          id={selected}
+          refreshTick={inspectorTick}
+          onClose={closeDetails}
+        />
+      )}
     </div>
   );
 }

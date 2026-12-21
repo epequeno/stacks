@@ -14,6 +14,54 @@ describe("api.rescan", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/rescan", { method: "POST" });
   });
 
+  it("sends both cursor fields when paging older activity", async () => {
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await api.events(150, { before_ms: 1_000, before_id: 42 });
+    const url = new URL(String(fetchMock.mock.calls[0][0]), "http://localhost");
+    expect(url.pathname).toBe("/api/events");
+    expect(url.searchParams.get("limit")).toBe("150");
+    expect(url.searchParams.get("before_ms")).toBe("1000");
+    expect(url.searchParams.get("before_id")).toBe("42");
+  });
+
+  it("omits cursor fields for the first activity page", async () => {
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await api.events(150);
+    const url = new URL(String(fetchMock.mock.calls[0][0]), "http://localhost");
+    expect(url.searchParams.has("before_ms")).toBe(false);
+    expect(url.searchParams.has("before_id")).toBe(false);
+  });
+
+  it("passes an abort signal through document requests", async () => {
+    const response = () =>
+      new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) => response(),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+    await api.doc(3, { signal: controller.signal });
+    expect(fetchMock.mock.calls[0][1]?.signal).toBe(controller.signal);
+  });
+
   it("keeps error messages from non-empty error responses", async () => {
     vi.stubGlobal(
       "fetch",

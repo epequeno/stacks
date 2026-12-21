@@ -383,6 +383,75 @@ async fn finishing_last_page_logs_finished_once_per_open() {
 }
 
 #[tokio::test]
+async fn global_events_cursor_pages_events_with_equal_timestamps() {
+    let env = setup().await;
+    let id = env
+        .state
+        .db
+        .insert_document("hash-cursor", "books/cursor.pdf", 10, 1, 1)
+        .unwrap();
+    let mut ids = Vec::new();
+    for (kind, ts) in [
+        ("added", 1_000),
+        ("progress", 1_000),
+        ("progress", 2_000),
+        ("progress", 2_000),
+        ("finished", 1_000),
+    ] {
+        ids.push(env.state.db.add_event(id, kind, ts, None).unwrap());
+    }
+
+    let get_ids = |uri: String| {
+        let app = env.app.clone();
+        async move {
+            let (status, _, body) = send(
+                &app,
+                Request::builder().uri(uri).body(Body::empty()).unwrap(),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            value
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|event| event["id"].as_i64().unwrap())
+                .collect::<Vec<_>>()
+        }
+    };
+
+    // Newest first: ids[3] and ids[2] share timestamp 2000, then the three
+    // events at timestamp 1000 follow in descending id order.
+    assert_eq!(
+        get_ids("/api/events?limit=3".to_string()).await,
+        vec![ids[3], ids[2], ids[4]]
+    );
+    // The old timestamp-only cursor remains exclusive: it skips the rest of the
+    // tied second on purpose, preserving existing behavior for old clients.
+    assert_eq!(
+        get_ids("/api/events?limit=5&before_ms=2000".to_string()).await,
+        vec![ids[4], ids[1], ids[0]]
+    );
+    // The new pair cursor continues within equal timestamps without skipping.
+    assert_eq!(
+        get_ids(format!(
+            "/api/events?limit=2&before_ms=2000&before_id={}",
+            ids[3]
+        ))
+        .await,
+        vec![ids[2], ids[4]]
+    );
+    assert_eq!(
+        get_ids(format!(
+            "/api/events?limit=5&before_ms=1000&before_id={}",
+            ids[4]
+        ))
+        .await,
+        vec![ids[1], ids[0]]
+    );
+}
+
+#[tokio::test]
 async fn spa_fallback_serves_index_for_client_routes() {
     let mut env = setup().await;
     let dist: PathBuf = env._root.path().join("dist");

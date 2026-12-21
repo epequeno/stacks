@@ -158,7 +158,9 @@ async fn global_events(
     Query(params): Query<GlobalEventsParams>,
 ) -> Result<Json<Value>, ApiError> {
     let limit = params.limit.unwrap_or(50).clamp(1, 500);
-    let events = state.db.activity_events(limit, params.before_ms)?;
+    let events = state
+        .db
+        .activity_events(limit, params.before_ms, params.before_id)?;
     Ok(Json(serde_json::to_value(events).unwrap()))
 }
 
@@ -166,6 +168,7 @@ async fn global_events(
 struct GlobalEventsParams {
     limit: Option<i64>,
     before_ms: Option<i64>,
+    before_id: Option<i64>,
 }
 
 async fn events_stream(

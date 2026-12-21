@@ -10,13 +10,24 @@ export interface SseEventMap {
 
 type SseHandlers = { [K in keyof SseEventMap]?: (data: SseEventMap[K]) => void };
 
+export interface SseOptions {
+  onReconnect?: () => void;
+}
+
 const EVENT_NAMES: (keyof SseEventMap)[] = ["doc", "thumb", "activity", "indexing"];
 
-export function useSse(handlers: SseHandlers) {
+export function useSse(handlers: SseHandlers, options: SseOptions = {}) {
   const ref = useRef(handlers);
   ref.current = handlers;
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
   useEffect(() => {
     const es = new EventSource("/api/events/stream");
+    let hasOpened = false;
+    es.onopen = () => {
+      if (hasOpened) optionsRef.current.onReconnect?.();
+      hasOpened = true;
+    };
     const listeners: { name: string; fn: (e: Event) => void }[] = [];
     for (const name of EVENT_NAMES) {
       const fn = (e: Event) => {
