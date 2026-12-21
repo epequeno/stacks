@@ -20,6 +20,7 @@ import {
 } from "./citations";
 import { CitationProblem } from "./CitationProblem";
 import { clamp, offsetToPdfY } from "./coords";
+import { parseDeepLinkPage } from "./deepLink";
 import { isEditableTarget } from "./keyboard";
 import {
   PdfViewer,
@@ -162,8 +163,13 @@ export function Reader({
         temporaryRef.current = false;
         setTemporary(false);
         setCitationPoint(null);
-        const page = state?.page ?? 1;
-        const offset = state?.offset ?? 0;
+        const requestedPage = parseDeepLinkPage(window.location.search);
+        const deepPage =
+          requestedPage != null && (d.pages == null || requestedPage <= d.pages)
+            ? requestedPage
+            : null;
+        const page = deepPage ?? state?.page ?? 1;
+        const offset = deepPage != null ? 0 : (state?.offset ?? 0);
         setInitial({ page, offset });
         pageRef.current = page;
         offsetRef.current = offset;
@@ -172,6 +178,9 @@ export function Reader({
         setCurrentPage(page);
         setPageInput(String(page));
         saver.activate({ page, offset, zoom: savedZoom });
+        if (requestedPage != null) {
+          window.history.replaceState(null, "", `/read/${docId}`);
+        }
       }
       readyRef.current = true;
       setReady(true);

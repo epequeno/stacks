@@ -4,6 +4,7 @@ import type { DirCount, Health } from "./types";
 import { Link, matchRoute, useLocation } from "./router";
 import { Library } from "./library/Library";
 import { Activity } from "./activity/Activity";
+import { Ask } from "./ask/Ask";
 import { Reader } from "./reader/Reader";
 import { CitationReader } from "./reader/CitationReader";
 import { useSse } from "./useSse";
@@ -99,6 +100,20 @@ export default function App() {
       ? `Indexing… ${health.counts.indexed} of ${health.counts.documents}`
       : `${health.counts.indexed} books${health.counts.missing ? ` · ${health.counts.missing} missing` : ""}`
     : null;
+
+  if (route.name === "ask") {
+    return (
+      <Ask
+        health={health}
+        dirs={dirs}
+        dirsError={dirsError}
+        rescanState={rescanState}
+        rescanError={rescanError}
+        onRescan={onRescan}
+        conversationId={route.conversationId}
+      />
+    );
+  }
 
   if (route.name === "reader" || route.name === "citation") {
     return (

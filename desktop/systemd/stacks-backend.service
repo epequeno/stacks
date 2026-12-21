@@ -12,6 +12,8 @@ Environment=BOOK_READER_DATA_DIR=%h/.local/share/book-reader
 Environment=BOOK_READER_CACHE_DIR=%h/.cache/book-reader
 Environment=BOOK_READER_PORT=7766
 Environment=BOOK_READER_FRONTEND_DIST=%h/code/book-reader/frontend/dist
+# Optional Ask integration: set the key in a systemd user override or env file.
+# Environment=BOOK_READER_OPENROUTER_API_KEY=...
 ExecStart=%h/code/book-reader/backend/target/release/book-reader
 Restart=on-failure
 

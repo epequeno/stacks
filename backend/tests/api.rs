@@ -6,6 +6,7 @@ use std::sync::atomic::AtomicBool;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
+use book_reader::ai::AiService;
 use book_reader::api::build_router;
 use book_reader::config::Config;
 use book_reader::db::Db;
@@ -33,13 +34,17 @@ async fn setup() -> TestEnv {
         data_dir: root.path().join("data"),
         cache_dir: root.path().join("cache"),
         frontend_dist: None,
+        openrouter_api_key: None,
+        openrouter_base_url: "http://127.0.0.1:1".into(),
     };
+    let ai = AiService::new(&config);
     let state = AppState {
         config: Arc::new(config),
         db,
         tx,
         indexing: Arc::new(AtomicBool::new(false)),
         thumbs,
+        ai,
     };
     let app = build_router(state.clone());
     TestEnv {

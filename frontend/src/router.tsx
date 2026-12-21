@@ -85,6 +85,7 @@ export function Link({ to, onClick, ...rest }: LinkProps) {
 export type RouteMatch =
   | { name: "library" }
   | { name: "activity" }
+  | { name: "ask"; conversationId?: string }
   | { name: "reader"; docId: number }
   | { name: "citation"; hash: string }
   | { name: "notfound" };
@@ -92,6 +93,17 @@ export type RouteMatch =
 export function matchRoute(pathname: string): RouteMatch {
   if (pathname === "/" || pathname === "") return { name: "library" };
   if (pathname === "/activity") return { name: "activity" };
+  if (pathname === "/ask" || pathname === "/ask/") return { name: "ask" };
+  const ask = pathname.match(/^\/ask\/([^/]+)\/?$/);
+  if (ask) {
+    let conversationId = ask[1];
+    try {
+      conversationId = decodeURIComponent(conversationId);
+    } catch {
+      // Keep the raw segment; Ask shows a load error for an invalid id.
+    }
+    return { name: "ask", conversationId };
+  }
   const citation = pathname.match(/^\/read\/by-hash\/([^/]+)\/?$/);
   if (citation) {
     let hash = citation[1];

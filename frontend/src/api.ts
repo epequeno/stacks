@@ -1,5 +1,8 @@
 import type {
   ActivityEvent,
+  AiConversation,
+  AiConversationSummary,
+  AiStatus,
   Annotation,
   BookFolderMapping,
   DirCount,
@@ -152,6 +155,26 @@ export const api = {
 
   fileUrl: (id: number) => `/api/docs/${id}/file`,
   thumbUrl: (id: number) => `/api/docs/${id}/thumb`,
+
+  aiStatus: (opts?: ApiOptions) =>
+    request<AiStatus>(
+      "/api/ai/status",
+      opts?.signal ? { signal: opts.signal } : undefined,
+    ),
+  aiConversations: (opts?: ApiOptions) =>
+    request<AiConversationSummary[]>(
+      "/api/ai/conversations",
+      opts?.signal ? { signal: opts.signal } : undefined,
+    ),
+  aiConversation: (id: string, opts?: ApiOptions) =>
+    request<AiConversation>(
+      `/api/ai/conversations/${encodeURIComponent(id)}`,
+      opts?.signal ? { signal: opts.signal } : undefined,
+    ),
+  aiDeleteConversation: (id: string) =>
+    request<void>(`/api/ai/conversations/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
 };
 
 type QuadInput = [number, number, number, number];

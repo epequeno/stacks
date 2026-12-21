@@ -107,3 +107,77 @@ export interface Health {
 
 export type LibrarySort = "recent_modified" | "recent_read" | "title" | "added";
 export type LibraryFilter = "all" | "unread" | "missing";
+
+export interface AiModel {
+  id: string;
+  name: string;
+  provider: string;
+  supports_images: boolean;
+}
+
+export interface AiStatus {
+  configured: boolean;
+  default_model: string;
+  models: AiModel[];
+}
+
+export interface AiSource {
+  n: number;
+  doc_id: number;
+  title: string;
+  author: string | null;
+  chapter_title: string | null;
+  page: number | null;
+}
+
+export interface AiAttachmentView {
+  id: string;
+  name: string;
+  media_type: string;
+  url: string;
+}
+
+export interface AiMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  images?: AiAttachmentView[];
+  model?: string;
+  sources?: AiSource[];
+  status?: "complete" | "stopped" | "error" | "streaming";
+  error?: string;
+  created_ms: number;
+  completed_ms?: number;
+}
+
+export interface AiConversationSummary {
+  id: string;
+  title: string;
+  model: string;
+  created_ms: number;
+  updated_ms: number;
+  message_count: number;
+}
+
+export interface AiConversation {
+  id: string;
+  title: string;
+  model: string;
+  created_ms: number;
+  updated_ms: number;
+  messages: AiMessage[];
+}
+
+export interface AiImageInput {
+  media_type: string;
+  data_base64: string;
+  filename?: string;
+}
+
+export interface AiChatRequest {
+  conversation_id: string | null;
+  model: string;
+  message?: string;
+  images?: AiImageInput[];
+  retry?: boolean;
+}

@@ -56,6 +56,30 @@ Revision: P8 working tree following `11c774d`; run instructions and limitations 
 - **Fixes made:** reconciliation failures now broadcast an `indexing` error shown in the catalog rail; reader page input Enter now commits the jump; migration tests now cover full v1 reading data plus ignored files and future-schema preservation.
 - **Not observed:** actual Obsidian application UI/file creation. Clicking the generated Open/Create links attempted `obsidian://` navigation and Chromium reported `net::ERR_ABORTED` while Stacks stayed open; the disposable existing file remained unchanged and no files were created by Stacks. An OS-level network-down test was not separately simulated; external-origin absence was verified by resource/DOM inspection. No real personal library or vault was used as mutable test data.
 
+## M6 Phase A Ask verification (2026-12-21)
+
+- **Scope:** dedicated `/ask` page against a local mock OpenRouter SSE server; no privacy
+  acknowledgement UI by user direction; key configured via `BOOK_READER_OPENROUTER_API_KEY` only.
+- **Tests:** backend 48 tests (24 library including 5 AI unit tests, 4 AI integration, 11 API, 9 index) and frontend 129 Vitest tests pass; backend fmt/Clippy, frontend TypeScript and production build pass.
+- **Backend:** `cargo test` covers curated vision models, JSONL persistence/list/detail/delete,
+  attachment storage/serving, metadata+outline context ranking, SSE parsing, streaming response,
+  missing-key/validation failures, error persistence and retry without duplicating the user message.
+  Curated IDs `anthropic/claude-sonnet-4.5`, `google/gemini-3.5-flash` and `openai/gpt-4.1` were
+  checked against OpenRouter's public `/api/v1/models` response; all accept image input.
+- **Browser:** Chromium against a 3-book fixture with PDF outlines exercised: Gemini model picker,
+  screenshot upload preview, initial prompt typed in composer, streamed Markdown and KaTeX
+  (`katex` node present), clickable `[1]/[2]` citations, source margin chapter links, source link
+  open PDF at page 3 then history back to `/ask/<id>`, JSONL reload with accepted attachment from
+  `/api/ai/conversations/<id>/attachments/...`, missing-key setup state and read-only saved chat,
+  forced 401 error state + Retry recovery, Stop preserving partial reply, Copy answer, delete menu
+  cancel/confirm and attachment cleanup, Enter-to-send, 1440×900/768×900/375×844 layouts with no
+  document overflow and inline mobile sources. Mock request captured system catalog/outline context
+  and a `data:image/png;base64,...` image part; JSONL contained conversation/user/assistant lines and
+  no API key.
+- **Not observed:** live paid completion using a configured OpenRouter key; Phase A does not index
+  PDF body text or OCR, so answers are limited to catalog/outline metadata. Source link deep-link
+  page query is normalized to `/read/:id` after loading.
+
 ## M5 native shell verification (2026-12-21)
 
 - **Environment:** Linux x86_64, WebKitGTK 2.52.6 (`webkit2gtk-4.1`), GTK 3, libsoup 3; Tauri 2.13.1 / Tauri build 2.8.1 built from the local Cargo cache. No Electron fallback was needed.

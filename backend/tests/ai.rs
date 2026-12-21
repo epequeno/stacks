@@ -1,0 +1,575 @@
+use std::collections::VecDeque;
+use std::fs;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::{Request, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use axum::{Json, serve};
+use base64::Engine as _;
+use book_reader::ai::{AiService, OutlineItem};
+use book_reader::api::build_router;
+use book_reader::config::Config;
+use book_reader::db::Db;
+use book_reader::state::AppState;
+use book_reader::thumbs::ThumbManager;
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
+use tower::ServiceExt;
+
+struct TestEnv {
+    app: Router,
+    state: AppState,
+    _root: tempfile::TempDir,
+}
+
+async fn setup(api_key: Option<&str>, base_url: &str) -> TestEnv {
+    let root = tempfile::tempdir().unwrap();
+    let books = root.path().join("books");
+    fs::create_dir_all(&books).unwrap();
+    let db = Arc::new(Db::open_memory().unwrap());
+    let (tx, _) = tokio::sync::broadcast::channel(64);
+    let thumbs = ThumbManager::start(db.clone(), root.path().join("cache/thumbs"), tx.clone(), 1);
+    let config = Config {
+        books_dir: books,
+        port: 0,
+        data_dir: root.path().join("data"),
+        cache_dir: root.path().join("cache"),
+        frontend_dist: None,
+        openrouter_api_key: api_key.map(str::to_string),
+        openrouter_base_url: base_url.into(),
+    };
+    let ai = AiService::new(&config);
+    let state = AppState {
+        config: Arc::new(config),
+        db,
+        tx,
+        indexing: Arc::new(AtomicBool::new(false)),
+        thumbs,
+        ai,
+    };
+    let app = build_router(state.clone());
+    TestEnv {
+        app,
+        state,
+        _root: root,
+    }
+}
+
+fn seed_book(env: &TestEnv) {
+    let id = env
+        .state
+        .db
+        .insert_document("hash-a", "ml/deep-learning.pdf", 100, 1, 1)
+        .unwrap();
+    env.state
+        .db
+        .update_document_metadata(id, Some(800), Some("Deep Learning"), Some("Ian Goodfellow"))
+        .unwrap();
+    let outlines = env.state.config.cache_dir.join("outlines");
+    fs::create_dir_all(&outlines).unwrap();
+    fs::write(
+        outlines.join("hash-a.json"),
+        serde_json::to_string(&vec![
+            OutlineItem {
+                title: "Training and backpropagation".into(),
+                page: 1,
+                depth: 0,
+            },
+            OutlineItem {
+                title: "Optimization for training deep models".into(),
+                page: 287,
+                depth: 0,
+            },
+        ])
+        .unwrap(),
+    )
+    .unwrap();
+}
+
+async fn send(app: &Router, req: Request<Body>) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let bytes = resp
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes()
+        .to_vec();
+    (status, headers, bytes)
+}
+
+fn json_body(method: &str, uri: &str, value: Value) -> Request<Body> {
+    Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(value.to_string()))
+        .unwrap()
+}
+
+fn sse_events(body: &[u8]) -> Vec<Value> {
+    String::from_utf8_lossy(body)
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .filter_map(|data| serde_json::from_str(data).ok())
+        .collect()
+}
+
+#[derive(Clone)]
+enum MockResponse {
+    Stream(String),
+    Error(u16, String),
+}
+
+#[derive(Clone)]
+struct MockState {
+    captured: Arc<Mutex<Vec<Value>>>,
+    responses: Arc<Mutex<VecDeque<MockResponse>>>,
+}
+
+async fn mock_handler(State(state): State<MockState>, Json(body): Json<Value>) -> Response {
+    state.captured.lock().unwrap().push(body);
+    let response = state
+        .responses
+        .lock()
+        .unwrap()
+        .pop_front()
+        .expect("mock response");
+    match response {
+        MockResponse::Stream(body) => (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "text/event-stream")],
+            body,
+        )
+            .into_response(),
+        MockResponse::Error(status, message) => (
+            StatusCode::from_u16(status).unwrap(),
+            Json(json!({"error": {"message": message}})),
+        )
+            .into_response(),
+    }
+}
+
+async fn spawn_mock(
+    responses: Vec<MockResponse>,
+) -> (String, Arc<Mutex<Vec<Value>>>, JoinHandle<()>) {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let state = MockState {
+        captured: captured.clone(),
+        responses: Arc::new(Mutex::new(responses.into())),
+    };
+    let app = Router::new()
+        .route("/chat/completions", post(mock_handler))
+        .with_state(state);
+    let handle = tokio::spawn(async move {
+        let _ = serve(listener, app).await;
+    });
+    (format!("http://127.0.0.1:{port}"), captured, handle)
+}
+
+fn png_input() -> Value {
+    json!({
+        "media_type": "image/png",
+        "data_base64": base64::engine::general_purpose::STANDARD.encode(b"fake-png"),
+        "filename": "search-tree.png"
+    })
+}
+
+#[tokio::test]
+async fn status_lists_curated_vision_models_and_key_state() {
+    let env = setup(Some("secret-key"), "http://127.0.0.1:1").await;
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri("/api/ai/status")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let value: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["configured"], true);
+    assert_eq!(value["default_model"], "anthropic/claude-sonnet-4.5");
+    assert_eq!(value["models"].as_array().unwrap().len(), 3);
+    assert!(
+        value["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|model| model["supports_images"] == true)
+    );
+    assert!(!String::from_utf8_lossy(&body).contains("secret-key"));
+
+    let env = setup(None, "http://127.0.0.1:1").await;
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri("/api/ai/status")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let value: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["configured"], false);
+}
+
+#[tokio::test]
+async fn chat_validation_and_missing_key_do_not_create_conversations() {
+    let env = setup(None, "http://127.0.0.1:1").await;
+    let (status, _, body) = send(
+        &env.app,
+        json_body(
+            "POST",
+            "/api/ai/chat",
+            json!({"model": "anthropic/claude-sonnet-4.5", "message": "hello"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(String::from_utf8_lossy(&body).contains("BOOK_READER_OPENROUTER_API_KEY"));
+    assert!(!env.state.config.data_dir.join("ai/conversations").exists());
+
+    let env = setup(Some("test-key"), "http://127.0.0.1:1").await;
+    let (status, _, _) = send(
+        &env.app,
+        json_body(
+            "POST",
+            "/api/ai/chat",
+            json!({"model": "not/a-model", "message": "hello"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _, _) = send(
+        &env.app,
+        json_body(
+            "POST",
+            "/api/ai/chat",
+            json!({"model": "anthropic/claude-sonnet-4.5"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _, _) = send(
+        &env.app,
+        json_body(
+            "POST",
+            "/api/ai/chat",
+            json!({
+                "model": "anthropic/claude-sonnet-4.5",
+                "message": "look",
+                "images": [{"media_type": "image/svg+xml", "data_base64": "Zm9v"}]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let many = vec![png_input(); 5];
+    let (status, _, _) = send(
+        &env.app,
+        json_body(
+            "POST",
+            "/api/ai/chat",
+            json!({"model": "anthropic/claude-sonnet-4.5", "message": "look", "images": many}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn chat_streams_answer_persists_jsonl_source_and_attachment() {
+    let sse = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"Start with **Deep Learning** [1].\\n\\n\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"$$\\\\theta_{t+1}=\\\\theta_t-\\\\eta\\\\nabla L(\\\\theta_t)$$\"}}]}\n\n",
+        "data: {\"usage\":{\"total_tokens\":42}}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let (base_url, captured, mock) = spawn_mock(vec![MockResponse::Stream(sse.into())]).await;
+    let env = setup(Some("test-key"), &base_url).await;
+    seed_book(&env);
+
+    let (status, headers, body) = send(
+        &env.app,
+        json_body(
+            "POST",
+            "/api/ai/chat",
+            json!({
+                "model": "anthropic/claude-sonnet-4.5",
+                "message": "Which book should I start with for optimization in machine learning?",
+                "images": [png_input()]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        headers
+            .get(header::CONTENT_TYPE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("text/event-stream")
+    );
+    let events = sse_events(&body);
+    let meta = events
+        .iter()
+        .find(|event| event["type"] == "meta")
+        .expect("meta event");
+    let conversation_id = meta["conversation_id"].as_str().unwrap().to_string();
+    assert_eq!(meta["sources"][0]["title"], "Deep Learning");
+    assert_eq!(
+        meta["sources"][0]["chapter_title"],
+        "Optimization for training deep models"
+    );
+    assert_eq!(meta["sources"][0]["page"], 287);
+    assert!(events.iter().any(|event| event["type"] == "delta"
+        && event["text"].as_str().unwrap().contains("Deep Learning")));
+    assert!(
+        events
+            .iter()
+            .any(|event| event["type"] == "done" && event["status"] == "complete")
+    );
+
+    {
+        let requests = captured.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        let request = &requests[0];
+        assert_eq!(request["model"], "anthropic/claude-sonnet-4.5");
+        assert_eq!(request["stream"], true);
+        let messages = request["messages"].as_array().unwrap();
+        let system = messages[0]["content"].as_str().unwrap();
+        assert!(system.contains("[1] Deep Learning"));
+        assert!(system.contains("Optimization for training deep models"));
+        assert!(system.contains("not PDF contents"));
+        let last = messages.last().unwrap();
+        let parts = last["content"].as_array().unwrap();
+        assert_eq!(parts[0]["type"], "text");
+        let image_url = parts[1]["image_url"]["url"].as_str().unwrap();
+        assert!(image_url.starts_with("data:image/png;base64,"));
+    }
+
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri("/api/ai/conversations")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let list: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["id"], conversation_id);
+    let title = list[0]["title"].as_str().unwrap();
+    assert!(title.starts_with("Which book should I start with for optimization"));
+    assert!(title.ends_with('…'));
+    assert!(title.chars().count() <= 56);
+    assert_eq!(list[0]["message_count"], 2);
+
+    let conversation_path = env
+        .state
+        .config
+        .data_dir
+        .join("ai/conversations")
+        .join(format!("{conversation_id}.jsonl"));
+    let jsonl = fs::read_to_string(&conversation_path).unwrap();
+    let lines: Vec<Value> = jsonl
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 3);
+    assert_eq!(lines[0]["type"], "conversation");
+    assert_eq!(lines[1]["role"], "user");
+    assert_eq!(lines[2]["role"], "assistant");
+    assert_eq!(lines[2]["status"], "complete");
+    assert!(!jsonl.contains("test-key"));
+
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/ai/conversations/{conversation_id}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let detail: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(detail["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(detail["messages"][0]["role"], "user");
+    assert_eq!(
+        detail["messages"][0]["images"][0]["name"],
+        "search-tree.png"
+    );
+    let attachment_url = detail["messages"][0]["images"][0]["url"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(attachment_url.starts_with("/api/ai/conversations/"));
+    assert_eq!(detail["messages"][1]["sources"][0]["page"], 287);
+
+    let (status, headers, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(&attachment_url)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers.get(header::CONTENT_TYPE).unwrap(), "image/png");
+    assert_eq!(body, b"fake-png");
+
+    let attachment_dir = env
+        .state
+        .config
+        .data_dir
+        .join("ai/attachments")
+        .join(&conversation_id);
+    assert!(attachment_dir.is_dir());
+
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/ai/conversations/{conversation_id}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(!conversation_path.exists());
+    assert!(!attachment_dir.exists());
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/ai/conversations/{conversation_id}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    mock.abort();
+}
+
+#[tokio::test]
+async fn chat_error_is_persisted_and_retry_reuses_user_message() {
+    let stream = "data: {\"choices\":[{\"delta\":{\"content\":\"Retried answer [1]\"}}]}\n\ndata: [DONE]\n\n";
+    let (base_url, captured, mock) = spawn_mock(vec![
+        MockResponse::Error(401, "Invalid API key".into()),
+        MockResponse::Stream(stream.into()),
+    ])
+    .await;
+    let env = setup(Some("test-key"), &base_url).await;
+    seed_book(&env);
+
+    let (status, _, body) = send(
+        &env.app,
+        json_body(
+            "POST",
+            "/api/ai/chat",
+            json!({
+                "model": "anthropic/claude-sonnet-4.5",
+                "message": "Why optimization?",
+                "images": [png_input()]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let events = sse_events(&body);
+    let meta = events.iter().find(|event| event["type"] == "meta").unwrap();
+    let conversation_id = meta["conversation_id"].as_str().unwrap().to_string();
+    assert!(events.iter().any(|event| {
+        event["type"] == "error"
+            && event["message"]
+                .as_str()
+                .unwrap()
+                .contains("rejected the API key")
+    }));
+    let (_, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/ai/conversations/{conversation_id}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    let detail: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(detail["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(detail["messages"][1]["status"], "error");
+    assert_eq!(detail["messages"][0]["role"], "user");
+
+    let (status, _, body) = send(
+        &env.app,
+        json_body(
+            "POST",
+            "/api/ai/chat",
+            json!({
+                "conversation_id": conversation_id,
+                "model": "anthropic/claude-sonnet-4.5",
+                "retry": true
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let events = sse_events(&body);
+    assert!(
+        events
+            .iter()
+            .any(|event| event["type"] == "delta" && event["text"] == "Retried answer [1]")
+    );
+    {
+        let requests = captured.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        let retry_messages = requests[1]["messages"].as_array().unwrap();
+        let last = retry_messages.last().unwrap();
+        assert_eq!(last["content"][0]["text"], "Why optimization?");
+        assert!(
+            last["content"][1]["image_url"]["url"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/png;base64,")
+        );
+    }
+
+    let (_, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/ai/conversations/{conversation_id}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    let detail: Value = serde_json::from_slice(&body).unwrap();
+    let messages = detail["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages.iter().filter(|m| m["role"] == "user").count(), 1);
+    assert_eq!(messages[1]["status"], "complete");
+    let jsonl = fs::read_to_string(
+        env.state
+            .config
+            .data_dir
+            .join("ai/conversations")
+            .join(format!("{conversation_id}.jsonl")),
+    )
+    .unwrap();
+    assert_eq!(jsonl.lines().count(), 4);
+    mock.abort();
+}

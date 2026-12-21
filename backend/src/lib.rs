@@ -1,3 +1,5 @@
+pub mod ai;
+pub mod ai_api;
 pub mod api;
 pub mod config;
 pub mod db;

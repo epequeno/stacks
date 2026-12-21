@@ -5,7 +5,7 @@ import { Link } from "../router";
 import { Icon } from "./Icon";
 import { SubjectTree } from "./SubjectTree";
 
-type CatalogRoute = "library" | "activity" | "notfound";
+type CatalogRoute = "library" | "activity" | "notfound" | "ask";
 
 interface CatalogShellProps {
   route: CatalogRoute;
@@ -18,6 +18,9 @@ interface CatalogShellProps {
   rescanError: string | null;
   onRescan: () => void;
   children: ReactNode;
+  railContent?: ReactNode | ((closeNav: () => void) => ReactNode);
+  railFooter?: ReactNode;
+  topbarContent?: ReactNode;
 }
 
 export function CatalogShell({
@@ -31,6 +34,9 @@ export function CatalogShell({
   rescanError,
   onRescan,
   children,
+  railContent,
+  railFooter,
+  topbarContent,
 }: CatalogShellProps) {
   const [navOpen, setNavOpen] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -74,6 +80,7 @@ export function CatalogShell({
   const unreadActive = onLibrary && query.filter === "unread";
   const missingActive = onLibrary && query.filter === "missing";
   const activityActive = route === "activity";
+  const askActive = route === "ask";
   const booksLabel = health
     ? health.books_dir.replace(/^\/home\/[^/]+\//, "~/")
     : "Local books";
@@ -140,8 +147,24 @@ export function CatalogShell({
             <Icon name="activity" size={17} />
             <span className="rail-label">Activity</span>
           </Link>
+          <Link
+            to="/ask"
+            className={`rail-link${askActive ? " active" : ""}`}
+            aria-current={askActive ? "page" : undefined}
+            onClick={() => closeNav(false)}
+          >
+            <Icon name="ask" size={17} />
+            <span className="rail-label">Ask</span>
+          </Link>
         </nav>
 
+        {route === "ask" ? (
+          <section className="rail-subjects ask-rail-section" aria-label="Conversations">
+            {typeof railContent === "function"
+              ? railContent(() => closeNav(false))
+              : railContent}
+          </section>
+        ) : (
         <section className="rail-subjects" aria-labelledby="subjects-heading">
           <div className="rail-heading-row">
             <h2 id="subjects-heading" className="rail-heading">
@@ -170,21 +193,28 @@ export function CatalogShell({
             />
           )}
         </section>
+        )}
 
-        <div className="rail-foot">
-          <button
-            type="button"
-            className="btn-quiet rail-rescan"
-            onClick={onRescan}
-            disabled={rescanState === "working"}
-          >
-            <Icon name="refresh" size={16} />
-            <span>{rescanState === "working" ? "Rescanning…" : "Rescan"}</span>
-          </button>
-          {rescanError && (
-            <p className="rail-error" role="alert">
-              {rescanError}
-            </p>
+        <div className={`rail-foot${route === "ask" ? " ask-rail-foot" : ""}`}>
+          {route === "ask" ? (
+            railFooter
+          ) : (
+            <>
+              <button
+                type="button"
+                className="btn-quiet rail-rescan"
+                onClick={onRescan}
+                disabled={rescanState === "working"}
+              >
+                <Icon name="refresh" size={16} />
+                <span>{rescanState === "working" ? "Rescanning…" : "Rescan"}</span>
+              </button>
+              {rescanError && (
+                <p className="rail-error" role="alert">
+                  {rescanError}
+                </p>
+              )}
+            </>
           )}
         </div>
       </aside>
@@ -199,7 +229,7 @@ export function CatalogShell({
       )}
 
       <div className="catalog-main">
-        <header className="catalog-topbar">
+        <header className={`catalog-topbar${route === "ask" ? " ask-topbar" : ""}`}>
           <button
             ref={toggleRef}
             type="button"
@@ -213,18 +243,26 @@ export function CatalogShell({
             <span>Browse</span>
           </button>
           <span className="catalog-mobile-brand">Stacks</span>
-          <span className="catalog-context" title={health?.books_dir}>
-            {booksLabel}
-          </span>
-          {health && (
-            <span className="status" title={health.books_dir}>
-              {health.indexing
-                ? `Indexing… ${health.counts.indexed} of ${health.counts.documents}`
-                : `${health.counts.indexed} books${health.counts.missing ? ` · ${health.counts.missing} missing` : ""}`}
-            </span>
+          {route === "ask" && topbarContent ? (
+            topbarContent
+          ) : (
+            <>
+              <span className="catalog-context" title={health?.books_dir}>
+                {booksLabel}
+              </span>
+              {health && (
+                <span className="status" title={health.books_dir}>
+                  {health.indexing
+                    ? `Indexing… ${health.counts.indexed} of ${health.counts.documents}`
+                    : `${health.counts.indexed} books${health.counts.missing ? ` · ${health.counts.missing} missing` : ""}`}
+                </span>
+              )}
+            </>
           )}
         </header>
-        <main className="page-main">{children}</main>
+        <main className={`page-main${route === "ask" ? " ask-page-main" : ""}`}>
+          {children}
+        </main>
       </div>
     </div>
   );

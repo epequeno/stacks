@@ -46,6 +46,34 @@ Open `docs/` as the project Obsidian vault. It is not the user's reading vault o
 
 ## Implementation notes
 
+- **M6 Phase A: Ask prototype (OpenRouter, catalog/outline context).** Added a dedicated `/ask`
+  workspace matching the design B12–B17 direction: shared Stacks rail with saved chats, indexed
+  thread with a source margin, KaTeX/Markdown rendering, screenshot upload/paste preview, curated
+  vision model menu, Copy/Retry/Stop and delete confirmation. Per user direction there are no
+  privacy acknowledgement or recurring outbound-sharing prompts in the UI; the key is read by the
+  daemon from `BOOK_READER_OPENROUTER_API_KEY` only and never returned to the browser or written to
+  conversations. `BOOK_READER_OPENROUTER_BASE_URL` provides a test/local endpoint override.
+  Curated vision models were validated against OpenRouter's public model list:
+  `anthropic/claude-sonnet-4.5`, `google/gemini-3.5-flash` and `openai/gpt-4.1` (the design labels
+  used Gemini 2.5 as a design placeholder). Backend endpoints are `GET /api/ai/status`,
+  `GET /api/ai/conversations`, `GET/DELETE /api/ai/conversations/{id}`,
+  `GET /api/ai/conversations/{id}/attachments/{file}` and streaming `POST /api/ai/chat`.
+  Conversations are append-only JSONL at `data_dir/ai/conversations/<id>.jsonl` with a conversation
+  header and message lines; images are stored under `data_dir/ai/attachments/<id>/` and referenced
+  by filename. Retry does not duplicate the user message; retried assistant lines remain in JSONL
+  while the detail view collapses superseded consecutive assistant replies. Context is built from
+  catalog metadata and chapter/outline titles only (outlines extracted lazily via
+  `pdftohtml -xml -stdout -i -q -f 1 -l 1` and cached per hash under `cache/outlines`); the prompt
+  explicitly forbids claiming PDF body-text knowledge and instructs numbered citations. Source
+  links deep-link reader pages through `/read/:id?page=N`, which Reader now consumes and then
+  normalizes the URL. Errors map to offline/readable messages (401/402/429/request failure) and
+  partial stopped/error replies are persisted with Retry available. Verification: backend unit +
+  integration tests (JSONL, attachments, context ranking, streaming, retry, validation, missing
+  key), 10 new frontend helper tests, and Chromium against a mock OpenRouter SSE server covering
+  outline-ranked sources, Gemini model selection, screenshot upload, streamed KaTeX/citations,
+  source links into the reader, JSONL reload, error/retry, Stop, Copy, delete/cancel cleanup,
+  missing-key saved-chat reading, and responsive 1440/768/375 layouts with no horizontal overflow.
+  Live paid OpenRouter completion was not run; public model IDs/capabilities were checked.
 - **M5 desktop launcher follow-up.** Running `just desktop-run` alone previously opened WebKit against
   `127.0.0.1:7766` with nothing listening, showing `Could not connect to 127.0.0.1: Connection refused`.
   `desktop/run.sh` now checks `GET /api/health`; if a loopback URL is unreachable it starts the release

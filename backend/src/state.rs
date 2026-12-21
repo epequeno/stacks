@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::json;
 use tokio::sync::broadcast;
 
+use crate::ai::AiService;
 use crate::config::Config;
 use crate::db::{Db, display_title};
 use crate::index::{ReconcileOutcome, reconcile};
@@ -25,6 +26,7 @@ pub struct AppState {
     pub tx: broadcast::Sender<SseMessage>,
     pub indexing: Arc<AtomicBool>,
     pub thumbs: ThumbManager,
+    pub ai: AiService,
 }
 
 pub fn now_ms() -> i64 {
@@ -185,7 +187,10 @@ mod tests {
             data_dir: dir.path().join("data"),
             cache_dir: dir.path().join("cache"),
             frontend_dist: None,
+            openrouter_api_key: None,
+            openrouter_base_url: "http://127.0.0.1:1".into(),
         });
+        let ai = AiService::new(&config);
         let db = Arc::new(Db::open_memory().unwrap());
         let (tx, mut rx) = broadcast::channel(16);
         let thumbs =
@@ -196,6 +201,7 @@ mod tests {
             tx,
             indexing: Arc::new(AtomicBool::new(false)),
             thumbs,
+            ai,
         };
         let error = run_reconcile(&state, HashSet::new()).await.unwrap_err();
         assert!(error.contains("reconcile failed"), "{error}");

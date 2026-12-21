@@ -8,6 +8,8 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub cache_dir: PathBuf,
     pub frontend_dist: Option<PathBuf>,
+    pub openrouter_api_key: Option<String>,
+    pub openrouter_base_url: String,
 }
 
 pub fn expand_home(input: &str) -> PathBuf {
@@ -59,12 +61,24 @@ impl Config {
             }
         };
 
+        let openrouter_api_key = env::var("BOOK_READER_OPENROUTER_API_KEY")
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        let openrouter_base_url = env::var("BOOK_READER_OPENROUTER_BASE_URL")
+            .ok()
+            .map(|value| value.trim().trim_end_matches('/').to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "https://openrouter.ai/api/v1".into());
+
         Self {
             books_dir,
             port,
             data_dir,
             cache_dir,
             frontend_dist,
+            openrouter_api_key,
+            openrouter_base_url,
         }
     }
 

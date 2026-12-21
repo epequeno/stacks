@@ -11,7 +11,8 @@ deletes files there.
 - Node.js and npm
 - [`just`](https://github.com/casey/just) for project automation
 - `curl` for the desktop launcher health check and release checks
-- Poppler utilities `pdfinfo` and `pdftoppm` on `PATH` for metadata and covers
+- Poppler utilities `pdfinfo`, `pdftoppm` and `pdftohtml` on `PATH` for metadata, covers and
+  PDF-outline extraction
 - A current Chromium or Firefox browser
 - For the optional native desktop shell: WebKitGTK 4.1, GTK 3 and libsoup 3 development packages
   (on Ubuntu: `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libsoup-3.0-dev`). Tauri 2 is built through
@@ -77,7 +78,8 @@ reachable backend exits with a clear connection error instead of opening WebKit.
 when started by `desktop-run` is written to `${TMPDIR:-/tmp}/stacks-backend-<port>.log`.
 
 The optional user unit template is `desktop/systemd/stacks-backend.service` for keeping the daemon
-running independently of the desktop window. Adjust its repository paths if needed, then:
+running independently of the desktop window. Adjust its repository paths if needed, and add
+`BOOK_READER_OPENROUTER_API_KEY` via a user-unit override if using Ask. Then:
 
 ```sh
 mkdir -p ~/.config/systemd/user
@@ -111,6 +113,36 @@ given a running daemon and `BOOK_READER_URL` pointing at a reader route.
   **Continue from here**. A known missing or replaced edition shows a missing-edition state rather
   than opening a different file at the old path.
 
+## Ask (OpenRouter prototype)
+
+Ask is available at `/ask` in the navigation. It is off unless the daemon is started with an
+OpenRouter key:
+
+```sh
+BOOK_READER_OPENROUTER_API_KEY=... just backend-run
+# then open http://127.0.0.1:7766/ask
+```
+
+The key is read only by the Rust daemon and is never returned to the browser or written to
+conversation files. `BOOK_READER_OPENROUTER_BASE_URL` overrides the default
+`https://openrouter.ai/api/v1` endpoint (used for local testing). With no key, `/ask` shows setup
+instructions and saved conversations remain readable.
+
+Phase A is curated and vision-first:
+
+- Claude Sonnet 4.5, Gemini 3.5 Flash and GPT-4.1 are offered; all accept image attachments.
+- Type a question or attach/paste screenshots. The composer uses Enter to send, Shift+Enter for a
+  newline, and shows Stop while a response streams.
+- Answers render Markdown and LaTeX with KaTeX. Citation links point to the book and chapter/page;
+  the source margin links directly into the reader at that PDF page.
+- Context is currently catalog metadata and chapter titles/outlines only; PDF body text is not
+  searched yet. Outlines are extracted lazily with `pdftohtml` and cached under
+  `cache/outlines/<hash>.json`.
+- Conversations are append-only JSONL files under `data/ai/conversations/<id>.jsonl`; uploaded
+  images are stored under `data/ai/attachments/<id>/`. They stay local until deleted, and deleting a
+  chat removes its attachment folder. Retrying a failed reply appends a new assistant entry; the
+  detail view hides superseded consecutive assistant replies while preserving the JSONL history.
+
 ## Data and upgrades
 
 SQLite schema version is 3. Version 1/2 databases migrate automatically on startup, preserving
@@ -131,7 +163,14 @@ by the loopback daemon.
   loopback `http://127.0.0.1`/`localhost` URLs only; use a running daemon for other URLs. It does not
   ship a bundled installer or menu bar. macOS/Windows desktop builds and mobile apps were not tested.
   There is no multi-user mode or cross-device/sync service.
-- No full-text PDF search. Catalog search covers titles, authors and paths.
+- No full-text PDF search. Catalog search covers titles, authors and paths. Ask Phase A uses only
+  catalog metadata and chapter/outline titles, so content-specific questions can be under-informed;
+  local PDF text extraction, OCR and FTS retrieval are deferred to Phase B.
+- Ask requires network access to OpenRouter; messages, attached screenshots and matching catalog and
+  outline context are sent to the selected OpenRouter model. The model list is a static curated
+  three-model set; update it in `backend/src/ai.rs` when model availability changes. An attached
+  image is capped at 10 MB and four images per message. Very large libraries may pause on the first
+  question while missing outlines are extracted and cached.
 - Obsidian support is limited to folder-link metadata, chapter mapping and `obsidian://` open/new
   URI handoff plus Markdown copy. Stacks cannot confirm whether Obsidian opened or created a file,
   cannot read or sync long-form notes, and does not overwrite or append files. If no URI handler is
@@ -156,4 +195,7 @@ by the loopback daemon.
   Obsidian. Browser handoff was observed only as an attempted `obsidian://` navigation with no
   confirmed external handler; disposable-vault files were checked on disk directly. The desktop
   WebKitGTK verification covered catalog/reader rendering, PDF.js worker, canvas redraw and text
-  layer; Obsidian handoff from inside the Tauri window was not separately verified.
+  layer; Obsidian handoff from inside the Tauri window was not separately verified. Ask Phase A was
+  verified against a local mock OpenRouter SSE server and curated model IDs were checked against
+  OpenRouter's public model list; a live paid completion with a configured key was not run during
+  the release check.

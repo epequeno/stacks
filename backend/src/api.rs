@@ -93,6 +93,7 @@ pub fn build_router(state: AppState) -> Router {
                 .put(put_book_folder)
                 .delete(delete_book_folder),
         )
+        .merge(crate::ai_api::router())
         .fallback(api_not_found);
 
     Router::new()

@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+use book_reader::ai::AiService;
 use book_reader::api::build_router;
 use book_reader::config::Config;
 use book_reader::db::Db;
@@ -50,12 +51,14 @@ async fn main() {
     let port = config.port;
     let books_dir = config.books_dir.clone();
     let frontend_dist = config.frontend_dist.clone();
+    let ai = AiService::new(&config);
     let state = AppState {
         config: Arc::new(config),
         db,
         tx,
         indexing: Arc::new(AtomicBool::new(false)),
         thumbs,
+        ai,
     };
 
     tracing::info!(
