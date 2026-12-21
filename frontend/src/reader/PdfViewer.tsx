@@ -24,8 +24,10 @@ import {
   clamp,
   clientRectsToPdfQuads,
   offsetToPdfY,
+  pdfPointToPageFractions,
   pdfYToOffset,
   quadToCssRect,
+  type PdfViewportTransformLike,
   type RectBox,
 } from "./coords";
 import { resolveDestPage } from "./pdf";
@@ -81,6 +83,7 @@ export interface PdfViewerProps {
   docId: number;
   initialPage: number;
   initialOffset: number;
+  initialPoint?: { x: number; y: number } | null;
   zoom: ZoomMode;
   annotations: Annotation[];
   selectedAnnotationId: number | null;
@@ -366,6 +369,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     docId,
     initialPage,
     initialOffset,
+    initialPoint = null,
     zoom,
     annotations,
     selectedAnnotationId,
@@ -399,6 +403,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const lastReportedRef = useRef({ page: 0, offset: -1 });
   const rafRef = useRef<number | null>(null);
   const lastScaleRef = useRef<number | null>(null);
+  const pageViewportsRef = useRef<Record<number, PdfViewportTransformLike>>({});
   const paletteRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -441,6 +446,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     setNumPages(0);
     setDims({});
     setDefaultDims(null);
+    pageViewportsRef.current = {};
     const task = pdfjsLib.getDocument({
       url: api.fileUrl(docId),
       cMapUrl: "/pdfjs/cmaps/",
@@ -455,6 +461,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
         }
         loadedDoc = doc;
         const allDims: Record<number, Dims> = {};
+        const allViewports: Record<number, PdfViewportTransformLike> = {};
         let firstDims: Dims | null = null;
         for (let n = 1; n <= doc.numPages; n++) {
           const page = await doc.getPage(n);
@@ -462,9 +469,15 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
           const vp = page.getViewport({ scale: 1 });
           const pageDims = { width: vp.width, height: vp.height };
           allDims[n] = pageDims;
+          allViewports[n] = {
+            width: vp.width,
+            height: vp.height,
+            transform: [...vp.transform],
+          };
           if (n === 1) firstDims = pageDims;
         }
         if (cancelled || !firstDims) return;
+        pageViewportsRef.current = allViewports;
         setDims(allDims);
         setDefaultDims(firstDims);
         setNumPages(doc.numPages);
@@ -613,7 +626,15 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     let inner = 0;
     const outer = requestAnimationFrame(() => {
       inner = requestAnimationFrame(() => {
-        jumpToPage(initialPage, initialOffset);
+        if (initialPoint) {
+          const viewport = pageViewportsRef.current[initialPage];
+          const fractions = viewport
+            ? pdfPointToPageFractions(viewport, initialPoint.x, initialPoint.y)
+            : null;
+          jumpToPage(initialPage, fractions ? fractions.offsetY : initialOffset);
+        } else {
+          jumpToPage(initialPage, initialOffset);
+        }
         setRestored(true);
       });
     });
@@ -621,7 +642,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       cancelAnimationFrame(outer);
       cancelAnimationFrame(inner);
     };
-  }, [pdfDoc, defaultDims, restored, initialPage, initialOffset, jumpToPage]);
+  }, [pdfDoc, defaultDims, restored, initialPage, initialOffset, initialPoint, jumpToPage]);
 
   // Keep the reading position anchored when zoom or panel width changes the scale.
   useLayoutEffect(() => {

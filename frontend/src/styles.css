@@ -1465,6 +1465,43 @@ h1 {
   margin: 10px 16px 0;
 }
 
+.citation-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  margin: 10px 16px 0;
+  padding: 9px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.citation-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.citation-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.citation-banner-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+}
+
 .reader-loading {
   padding: 32px;
 }
@@ -2092,6 +2129,47 @@ h1 {
 
 .save-status.status-error {
   color: var(--danger);
+}
+
+.mark-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.mark-copy-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mark-copy h4 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 13px;
+}
+
+.mark-copy-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.mark-copy-check input {
+  width: auto;
+  min-height: 0;
+  margin: 0;
+}
+
+.mark-copy .mark-field textarea {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
 }
 
 .mark-actions,

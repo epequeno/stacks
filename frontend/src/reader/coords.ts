@@ -13,6 +13,32 @@ export interface RectBox {
   bottom: number;
 }
 
+export interface PdfViewportTransformLike {
+  width: number;
+  height: number;
+  transform: number[];
+}
+
+/** Convert a PDF user-space point through the actual page viewport transform. */
+export function pdfPointToPageFractions(
+  viewport: PdfViewportTransformLike,
+  x: number,
+  y: number,
+): { offsetX: number; offsetY: number } | null {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  if (!(viewport.width > 0) || !(viewport.height > 0)) return null;
+  const transform = viewport.transform;
+  if (transform.length < 6 || !transform.every(Number.isFinite)) return null;
+  const [a, b, c, d, e, f] = transform;
+  const vx = a * x + c * y + e;
+  const vy = b * x + d * y + f;
+  if (!Number.isFinite(vx) || !Number.isFinite(vy)) return null;
+  return {
+    offsetX: clamp(vx / viewport.width, 0, 1),
+    offsetY: clamp(vy / viewport.height, 0, 1),
+  };
+}
+
 export function normalizeQuad(
   x1: number,
   y1: number,

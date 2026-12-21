@@ -82,12 +82,26 @@ export function Link({ to, onClick, ...rest }: LinkProps) {
   return <a href={to} onClick={handle} {...rest} />;
 }
 
-export function matchRoute(pathname: string): {
-  name: "library" | "activity" | "reader" | "notfound";
-  docId?: number;
-} {
+export type RouteMatch =
+  | { name: "library" }
+  | { name: "activity" }
+  | { name: "reader"; docId: number }
+  | { name: "citation"; hash: string }
+  | { name: "notfound" };
+
+export function matchRoute(pathname: string): RouteMatch {
   if (pathname === "/" || pathname === "") return { name: "library" };
   if (pathname === "/activity") return { name: "activity" };
+  const citation = pathname.match(/^\/read\/by-hash\/([^/]+)\/?$/);
+  if (citation) {
+    let hash = citation[1];
+    try {
+      hash = decodeURIComponent(hash);
+    } catch {
+      // Keep the raw segment; citation validation rejects invalid links.
+    }
+    return { name: "citation", hash };
+  }
   const m = pathname.match(/^\/read\/(\d+)\/?$/);
   if (m) return { name: "reader", docId: Number(m[1]) };
   return { name: "notfound" };

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { Annotation } from "../types";
 import { Icon } from "../catalog/Icon";
 import {
@@ -10,6 +10,7 @@ import {
   type AnnotationFilterCounts,
   type NotesFilter,
 } from "./annotations";
+import { annotationCitation, buildCitationMarkdown } from "./citations";
 import { copyText } from "./clipboard";
 
 type SaveStatus = "idle" | "dirty" | "saving" | "saved" | "error";
@@ -51,6 +52,9 @@ export interface NotesPanelProps {
   annotations: Annotation[];
   currentPage: number;
   selectedId: number | null;
+  docTitle: string;
+  docHash: string;
+  citationOrigin: string;
   onSelect: (id: number | null) => void;
   onJump: (ann: Annotation) => void;
   onReturnToPassage: (ann: Annotation) => void;
@@ -66,6 +70,9 @@ export function NotesPanel({
   annotations,
   currentPage,
   selectedId,
+  docTitle,
+  docHash,
+  citationOrigin,
   onSelect,
   onJump,
   onReturnToPassage,
@@ -84,6 +91,10 @@ export function NotesPanel({
   const [confirmEditor, setConfirmEditor] = useState<ConfirmEditorAction>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
+  const [includeNote, setIncludeNote] = useState(false);
+  const [copiedMarkdown, setCopiedMarkdown] = useState(false);
+  const [markdownFallback, setMarkdownFallback] = useState<string | null>(null);
+  const markdownFallbackRef = useRef<HTMLTextAreaElement>(null);
 
   const counts = useMemo(() => annotationFilterCounts(annotations), [annotations]);
   const visible = useMemo(
@@ -111,6 +122,9 @@ export function NotesPanel({
       setEditorStatus("idle");
       setConfirmEditor(null);
       setCopied(false);
+      setIncludeNote(false);
+      setCopiedMarkdown(false);
+      setMarkdownFallback(null);
       return;
     }
     const seed =
@@ -121,10 +135,19 @@ export function NotesPanel({
     setEditorStatus("idle");
     setConfirmEditor(null);
     setCopied(false);
+    setIncludeNote(false);
+    setCopiedMarkdown(false);
+    setMarkdownFallback(null);
     // Only reset drafts when a different annotation is selected; save results
     // must not overwrite a draft the user is still editing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editorKey]);
+
+  useEffect(() => {
+    if (!markdownFallback) return;
+    markdownFallbackRef.current?.focus();
+    markdownFallbackRef.current?.select();
+  }, [markdownFallback]);
 
   const saveNote = async () => {
     const text = noteDraft.trim();
@@ -200,6 +223,35 @@ export function NotesPanel({
       setEditorStatus("saved");
     } catch {
       setEditorStatus("error");
+    }
+  };
+
+  const buildSelectedMarkdown = (): string | null => {
+    if (!selected || selected.kind !== "highlight") return null;
+    const citation = annotationCitation(selected);
+    if (!citation) return null;
+    return buildCitationMarkdown({
+      quote: selected.text?.trim() || "Highlighted passage",
+      note: attachedNote?.text ?? null,
+      includeNote,
+      bookTitle: docTitle,
+      page: citation.page,
+      hash: docHash,
+      origin: citationOrigin,
+      point: citation.point,
+    });
+  };
+
+  const copyMarkdown = async () => {
+    const markdown = buildSelectedMarkdown();
+    if (!markdown) return;
+    const ok = await copyText(markdown);
+    if (ok) {
+      setCopiedMarkdown(true);
+      setMarkdownFallback(null);
+    } else {
+      setCopiedMarkdown(false);
+      setMarkdownFallback(markdown);
     }
   };
 
@@ -384,6 +436,47 @@ export function NotesPanel({
                   placeholder="Attach a short note (keep long-form writing in Obsidian)"
                 />
               </label>
+              <div className="mark-copy">
+                <div className="mark-copy-head">
+                  <h4>Copy as Markdown</h4>
+                  <label className="mark-copy-check">
+                    <input
+                      type="checkbox"
+                      checked={includeNote}
+                      disabled={!attachedNote}
+                      onChange={(e) => {
+                        setIncludeNote(e.target.checked);
+                        setCopiedMarkdown(false);
+                        setMarkdownFallback(null);
+                      }}
+                    />
+                    Include my note
+                  </label>
+                </div>
+                <p className="chapter-hint">
+                  Copies a snapshot for Obsidian. Later edits, clipboards and Obsidian
+                  notes are not synchronized.
+                </p>
+                <button
+                  type="button"
+                  className="btn-quiet btn-small"
+                  onClick={() => void copyMarkdown()}
+                >
+                  {copiedMarkdown ? "Copied" : "Copy Markdown"}
+                </button>
+                {markdownFallback && (
+                  <label className="mark-field">
+                    <span>Clipboard unavailable — select and copy the Markdown</span>
+                    <textarea
+                      ref={markdownFallbackRef}
+                      readOnly
+                      rows={7}
+                      value={markdownFallback}
+                      aria-label="Markdown to copy manually"
+                    />
+                  </label>
+                )}
+              </div>
             </>
           )}
 

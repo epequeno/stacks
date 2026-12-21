@@ -100,6 +100,7 @@ export interface BookFolderMapping {
 export interface Health {
   ok: boolean;
   books_dir: string;
+  port: number;
   counts: { documents: number; indexed: number; missing: number };
   indexing: boolean;
 }

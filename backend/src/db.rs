@@ -316,6 +316,16 @@ impl Db {
         .optional()
     }
 
+    pub fn document_by_hash(&self, hash: &str) -> Result<Option<DocRecord>> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            &format!("SELECT {DOC_COLS} FROM documents WHERE hash = ?1"),
+            params![hash],
+            row_to_doc,
+        )
+        .optional()
+    }
+
     pub fn insert_document(
         &self,
         hash: &str,

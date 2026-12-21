@@ -72,6 +72,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/events", get(global_events))
         .route("/events/stream", get(events_stream))
         .route("/rescan", post(rescan))
+        .route("/docs/by-hash/{hash}", get(doc_by_hash))
         .route("/docs/{id}", get(doc_detail))
         .route("/docs/{id}/events", get(doc_events))
         .route("/docs/{id}/file", get(doc_file))
@@ -109,6 +110,7 @@ async fn health(State(state): State<AppState>) -> Result<Json<Value>, ApiError> 
     Ok(Json(json!({
         "ok": true,
         "books_dir": state.config.books_dir.to_string_lossy(),
+        "port": state.config.port,
         "counts": {
             "documents": documents,
             "indexed": indexed,
@@ -202,6 +204,27 @@ async fn rescan(State(state): State<AppState>) -> StatusCode {
         let _ = run_reconcile(&state, HashSet::new()).await;
     });
     StatusCode::ACCEPTED
+}
+
+async fn doc_by_hash(
+    State(state): State<AppState>,
+    AxPath(hash): AxPath<String>,
+) -> Result<Json<DocumentDetail>, ApiError> {
+    if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(ApiError::bad_request(
+            "hash must be 64 hexadecimal characters",
+        ));
+    }
+    let normalized = hash.to_ascii_lowercase();
+    let Some(doc) = state.db.document_by_hash(&normalized)? else {
+        return Err(ApiError::not_found("edition not found"));
+    };
+    let mut detail = state
+        .db
+        .document_detail(doc.id)?
+        .ok_or_else(|| ApiError::not_found("edition not found"))?;
+    detail.has_thumb = state.thumbs.exists(&detail.hash);
+    Ok(Json(detail))
 }
 
 async fn doc_detail(

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { ReadingStateSaver, type ReadingSnapshot } from "./save";
+import {
+  ReadingStateSaver,
+  waitForPendingStateWrites,
+  type ReadingSnapshot,
+} from "./save";
 
 interface PendingWrite {
   snapshot: ReadingSnapshot;
@@ -46,6 +50,24 @@ describe("ReadingStateSaver", () => {
     writes[0].reject(new Error("offline"));
     await flushing;
     expect(saver.hasPending()).toBe(true);
+  });
+
+  it("exposes a barrier for pending writes across route transitions", async () => {
+    const { writes, write } = deferredWriter();
+    const saver = new ReadingStateSaver(write);
+    saver.activate({ page: 1, offset: 0, zoom: null });
+    saver.update({ page: 4 });
+    const flushing = saver.flush();
+    let settled = false;
+    const barrier = waitForPendingStateWrites().then(() => {
+      settled = true;
+    });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    writes[0].resolve();
+    await flushing;
+    await barrier;
+    expect(settled).toBe(true);
   });
 
   it("does not let an older save clear newer changes", async () => {

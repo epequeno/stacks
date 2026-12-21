@@ -4,9 +4,21 @@ import { api } from "../api";
 import { errorMessage, displayTitle, formatBytes } from "../format";
 import { catalogReturnHref, readCatalogReturn } from "../library/returnState";
 import { Link } from "../router";
-import type { Annotation, BookFolderMapping, DocumentDetail } from "../types";
+import type {
+  Annotation,
+  BookFolderMapping,
+  DocumentDetail,
+  ReadingState,
+} from "../types";
 import { ChapterPanel } from "../chapters/ChapterPanel";
 import { jumpTarget, sortAnnotations } from "./annotations";
+import {
+  citationOriginForPort,
+  validateCitationPage,
+  type CitationPoint,
+  type CitationVisit,
+} from "./citations";
+import { CitationProblem } from "./CitationProblem";
 import { clamp, offsetToPdfY } from "./coords";
 import { isEditableTarget } from "./keyboard";
 import {
@@ -16,7 +28,7 @@ import {
   type PdfViewerHandle,
 } from "./PdfViewer";
 import { NotesPanel } from "./NotesPanel";
-import { ReadingStateSaver } from "./save";
+import { ReadingStateSaver, waitForPendingStateWrites } from "./save";
 import { resolveOutline, type RawOutlineNode, type TocEntry } from "./toc";
 import { TocPanel } from "./TocPanel";
 import {
@@ -40,7 +52,15 @@ function useMediaQuery(query: string): boolean {
   return matches;
 }
 
-export function Reader({ docId }: { docId: number }) {
+export function Reader({
+  docId,
+  citation = null,
+  daemonPort = null,
+}: {
+  docId: number;
+  citation?: CitationVisit | null;
+  daemonPort?: number | null;
+}) {
   const [doc, setDoc] = useState<DocumentDetail | null>(null);
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -65,6 +85,14 @@ export function Reader({ docId }: { docId: number }) {
   const [bookmarkStatus, setBookmarkStatus] = useState<"idle" | "saving" | "error">("idle");
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [savedState, setSavedState] = useState<ReadingState | null>(null);
+  const [temporary, setTemporary] = useState(citation != null);
+  const [citationPoint, setCitationPoint] = useState<CitationPoint | null>(
+    citation?.point ?? null,
+  );
+  const [citationPageError, setCitationPageError] = useState<string | null>(null);
+  const [resumeBusy, setResumeBusy] = useState<"return" | "continue" | null>(null);
+  const [resumeError, setResumeError] = useState<string | null>(null);
   const narrow = useMediaQuery("(max-width: 900px)");
   const [backHref] = useState(() => catalogReturnHref(readCatalogReturn(), docId));
 
@@ -74,6 +102,8 @@ export function Reader({ docId }: { docId: number }) {
   const zoomRef = useRef<ZoomMode>("fit-width");
   const metricsRef = useRef({ fitWidth: 1, fitPage: 1 });
   const readyRef = useRef(false);
+  const temporaryRef = useRef(citation != null);
+  const suppressPositionRef = useRef(false);
   const lastSavedPageRef = useRef(1);
   const lastAtEndRef = useRef(false);
   const saver = useMemo(
@@ -88,44 +118,80 @@ export function Reader({ docId }: { docId: number }) {
   // until this succeeds so loading defaults are never persisted.
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     readyRef.current = false;
     setReady(false);
     setLoadError(null);
+    setResumeError(null);
+    setResumeBusy(null);
+    setCitationPageError(null);
     saver.deactivate();
-    Promise.all([
-      api.doc(docId),
-      api.getState(docId),
-      api.annotations(docId),
-      api.bookFolder(docId),
-    ])
-      .then(([d, state, anns, folder]) => {
-        if (cancelled) return;
-        setDoc(d);
-        setBookFolder(folder);
+    const load = async () => {
+      await waitForPendingStateWrites();
+      if (cancelled) return;
+      const opts = { signal: controller.signal };
+      const [d, state, anns, folder] = await Promise.all([
+        api.doc(docId, opts),
+        api.getState(docId, opts),
+        api.annotations(docId, opts),
+        api.bookFolder(docId, opts),
+      ]);
+      if (cancelled) return;
+      setDoc(d);
+      setBookFolder(folder);
+      setSavedState(state);
+      setAnnotations(sortAnnotations(anns));
+      const savedZoom = state?.zoom ?? null;
+      const zoomMode = fromSavedZoom(savedZoom);
+      setZoom(zoomMode);
+      zoomRef.current = zoomMode;
+      if (citation) {
+        temporaryRef.current = true;
+        setTemporary(true);
+        const page = citation.page;
+        setCitationPoint(citation.point);
+        setInitial({ page, offset: 0 });
+        pageRef.current = page;
+        offsetRef.current = 0;
+        lastSavedPageRef.current = page;
+        lastAtEndRef.current = false;
+        setCurrentPage(page);
+        setPageInput(String(page));
+        saver.deactivate();
+      } else {
+        temporaryRef.current = false;
+        setTemporary(false);
+        setCitationPoint(null);
         const page = state?.page ?? 1;
         const offset = state?.offset ?? 0;
-        const savedZoom = state?.zoom ?? null;
-        const zoomMode = fromSavedZoom(savedZoom);
         setInitial({ page, offset });
-        setZoom(zoomMode);
-        zoomRef.current = zoomMode;
         pageRef.current = page;
         offsetRef.current = offset;
         lastSavedPageRef.current = page;
+        lastAtEndRef.current = false;
         setCurrentPage(page);
         setPageInput(String(page));
-        setAnnotations(sortAnnotations(anns));
         saver.activate({ page, offset, zoom: savedZoom });
-        readyRef.current = true;
-        setReady(true);
-      })
-      .catch((e) => {
-        if (!cancelled) setLoadError(errorMessage(e));
-      });
+      }
+      readyRef.current = true;
+      setReady(true);
+    };
+    void load().catch((e) => {
+      if (!cancelled) setLoadError(errorMessage(e));
+    });
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [docId, loadAttempt, saver]);
+  }, [citation, docId, loadAttempt, saver]);
+
+  useEffect(() => {
+    if (!temporary || !citation || numPages <= 0) {
+      setCitationPageError(null);
+      return;
+    }
+    setCitationPageError(validateCitationPage(citation.page, numPages));
+  }, [citation, numPages, temporary]);
 
   // opened is once per reader session; load errors and PDF retries do not repeat it.
   useEffect(() => {
@@ -136,46 +202,52 @@ export function Reader({ docId }: { docId: number }) {
     (mode: ZoomMode) => {
       zoomRef.current = mode;
       setZoom(mode);
-      saver.update({
-        zoom: persistedZoom(mode, metricsRef.current.fitWidth, metricsRef.current.fitPage),
-      });
-      void saver.flush();
+      if (!temporaryRef.current) {
+        saver.update({
+          zoom: persistedZoom(mode, metricsRef.current.fitWidth, metricsRef.current.fitPage),
+        });
+        void saver.flush();
+      }
     },
     [saver],
   );
 
   const onPosition = useCallback(
     (page: number, offset: number) => {
-      if (!readyRef.current) return;
+      if (!readyRef.current || suppressPositionRef.current) return;
       pageRef.current = page;
       offsetRef.current = offset;
-      saver.update({ page, offset });
+      if (!temporaryRef.current) {
+        saver.update({ page, offset });
+      }
       const pageChanged = page !== lastSavedPageRef.current;
       if (pageChanged) {
         lastSavedPageRef.current = page;
         setCurrentPage(page);
         setPageInput(String(page));
       }
-      const atEnd = numPages > 0 && page >= numPages && offset >= 0.95;
-      if (pageChanged || (atEnd && !lastAtEndRef.current)) {
-        if (atEnd) lastAtEndRef.current = true;
-        void saver.flush();
+      if (!temporaryRef.current) {
+        const atEnd = numPages > 0 && page >= numPages && offset >= 0.95;
+        if (pageChanged || (atEnd && !lastAtEndRef.current)) {
+          if (atEnd) lastAtEndRef.current = true;
+          void saver.flush();
+        }
+        if (!atEnd) lastAtEndRef.current = false;
       }
-      if (!atEnd) lastAtEndRef.current = false;
     },
     [saver, numPages],
   );
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || temporary) return;
     const timer = window.setInterval(() => {
       if (saver.hasPending()) void saver.flush();
     }, 15000);
     return () => window.clearInterval(timer);
-  }, [ready, saver]);
+  }, [ready, saver, temporary]);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || temporary) return;
     const flush = () => {
       if (saver.hasPending()) void saver.flush();
     };
@@ -190,7 +262,7 @@ export function Reader({ docId }: { docId: number }) {
       window.removeEventListener("pagehide", onPageHide);
       flush();
     };
-  }, [ready, saver]);
+  }, [ready, saver, temporary]);
 
   useEffect(() => {
     setTocReady(false);
@@ -231,7 +303,11 @@ export function Reader({ docId }: { docId: number }) {
   const onEffectiveScale = useCallback(
     (scale: number) => {
       setEffectiveScale(scale);
-      if (readyRef.current && zoomRef.current === "fit-page") {
+      if (
+        readyRef.current &&
+        !temporaryRef.current &&
+        zoomRef.current === "fit-page"
+      ) {
         saver.update({ zoom: scale });
       }
     },
@@ -427,6 +503,94 @@ export function Reader({ docId }: { docId: number }) {
     }
   };
 
+  const replaceCitationUrl = useCallback(() => {
+    if (window.location.pathname.startsWith("/read/by-hash/")) {
+      window.history.replaceState(null, "", `/read/${docId}`);
+    }
+  }, [docId]);
+
+  const returnToSaved = useCallback(async () => {
+    if (resumeBusy) return;
+    setResumeError(null);
+    setResumeBusy("return");
+    try {
+      const latest = await api.getState(docId);
+      const target = latest ?? savedState;
+      if (!target) {
+        setResumeError(
+          "No saved reading position is available. Use Continue from here or Back to library.",
+        );
+        return;
+      }
+      setSavedState(target);
+      const targetZoom = fromSavedZoom(target.zoom ?? null);
+      replaceCitationUrl();
+      suppressPositionRef.current = true;
+      zoomRef.current = targetZoom;
+      setZoom(targetZoom);
+      pageRef.current = target.page;
+      offsetRef.current = target.offset;
+      lastSavedPageRef.current = target.page;
+      setCurrentPage(target.page);
+      setPageInput(String(target.page));
+      await new Promise<void>((resolve) =>
+        window.requestAnimationFrame(() =>
+          window.requestAnimationFrame(() => resolve()),
+        ),
+      );
+      viewerRef.current?.jumpToPage(target.page, target.offset);
+      await new Promise<void>((resolve) =>
+        window.requestAnimationFrame(() => resolve()),
+      );
+      pageRef.current = target.page;
+      offsetRef.current = target.offset;
+      lastSavedPageRef.current = target.page;
+      setCurrentPage(target.page);
+      setPageInput(String(target.page));
+      lastAtEndRef.current = false;
+      suppressPositionRef.current = false;
+      temporaryRef.current = false;
+      setTemporary(false);
+      saver.activate({
+        page: target.page,
+        offset: target.offset,
+        zoom: target.zoom ?? null,
+      });
+    } catch (error) {
+      suppressPositionRef.current = false;
+      setResumeError(errorMessage(error));
+    } finally {
+      setResumeBusy(null);
+    }
+  }, [docId, replaceCitationUrl, resumeBusy, savedState, saver]);
+
+  const continueFromCitation = useCallback(async () => {
+    if (resumeBusy) return;
+    setResumeError(null);
+    setResumeBusy("continue");
+    const page = pageRef.current;
+    const offset = offsetRef.current;
+    const zoomValue = persistedZoom(
+      zoomRef.current,
+      metricsRef.current.fitWidth,
+      metricsRef.current.fitPage,
+    );
+    try {
+      const saved = await api.putState(docId, { page, offset, zoom: zoomValue });
+      setSavedState(saved);
+      replaceCitationUrl();
+      lastSavedPageRef.current = page;
+      lastAtEndRef.current = false;
+      temporaryRef.current = false;
+      setTemporary(false);
+      saver.activate({ page, offset, zoom: zoomValue });
+    } catch (error) {
+      setResumeError(errorMessage(error));
+    } finally {
+      setResumeBusy(null);
+    }
+  }, [docId, replaceCitationUrl, resumeBusy, saver]);
+
   const zoomIn = useCallback(() => {
     changeZoom(
       steppedZoom(
@@ -593,7 +757,20 @@ export function Reader({ docId }: { docId: number }) {
     return <p className="muted reader-loading">Opening book…</p>;
   }
 
+  if (citationPageError) {
+    return (
+      <CitationProblem
+        title="Citation page unavailable"
+        message={citationPageError}
+        docId={docId}
+      />
+    );
+  }
+
   const title = displayTitle(doc.title, doc.path);
+  const citationOrigin =
+    citationOriginForPort(daemonPort) ??
+    (typeof window !== "undefined" ? window.location.origin : "");
 
   return (
     <div className="reader">
@@ -768,6 +945,51 @@ export function Reader({ docId }: { docId: number }) {
         )}
       </div>
 
+      {temporary && citation && (
+        <div className="citation-banner" role="status">
+          <div className="citation-banner-text">
+            <strong>Temporary citation visit</strong>
+            <span>
+              Page {citation.page}. Reading position and zoom are not being saved
+              during this visit.
+              {savedState
+                ? ` Saved position: page ${savedState.page}.`
+                : " No saved reading position yet."}
+            </span>
+          </div>
+          <div className="citation-banner-actions">
+            {savedState ? (
+              <button
+                type="button"
+                className="btn btn-small"
+                onClick={() => void returnToSaved()}
+                disabled={resumeBusy !== null}
+              >
+                {resumeBusy === "return"
+                  ? "Returning…"
+                  : `Return to page ${savedState.page}`}
+              </button>
+            ) : (
+              <Link to={backHref} className="btn btn-small">
+                Back to library
+              </Link>
+            )}
+            <button
+              type="button"
+              className="btn-quiet btn-small"
+              onClick={() => void continueFromCitation()}
+              disabled={resumeBusy !== null}
+            >
+              {resumeBusy === "continue" ? "Saving…" : "Continue from here"}
+            </button>
+          </div>
+          {resumeError && (
+            <p className="citation-banner-error" role="alert">
+              {resumeError}
+            </p>
+          )}
+        </div>
+      )}
       {doc.missing && (
         <div className="error-banner reader-banner" role="alert">
           <span>This file is missing from disk. Reading state and annotations are preserved.</span>
@@ -815,6 +1037,7 @@ export function Reader({ docId }: { docId: number }) {
           docId={docId}
           initialPage={initial.page}
           initialOffset={initial.offset}
+          initialPoint={citationPoint}
           zoom={zoom}
           annotations={annotations}
           selectedAnnotationId={selectedAnnotationId}
@@ -833,6 +1056,9 @@ export function Reader({ docId }: { docId: number }) {
             annotations={annotations}
             currentPage={currentPage}
             selectedId={selectedAnnotationId}
+            docTitle={title}
+            docHash={doc.hash}
+            citationOrigin={citationOrigin}
             onSelect={setSelectedAnnotationId}
             onJump={jumpToAnnotation}
             onReturnToPassage={returnToPassage}

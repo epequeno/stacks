@@ -5,6 +5,7 @@ import { Link, matchRoute, useLocation } from "./router";
 import { Library } from "./library/Library";
 import { Activity } from "./activity/Activity";
 import { Reader } from "./reader/Reader";
+import { CitationReader } from "./reader/CitationReader";
 import { useSse } from "./useSse";
 import { errorMessage } from "./format";
 import { parseLibraryQuery } from "./library/query";
@@ -92,11 +93,24 @@ export default function App() {
       : `${health.counts.indexed} books${health.counts.missing ? ` · ${health.counts.missing} missing` : ""}`
     : null;
 
-  if (route.name === "reader" && route.docId != null) {
+  if (route.name === "reader" || route.name === "citation") {
     return (
       <div className="app app-reader">
         <main className="reader-main">
-          <Reader key={route.docId} docId={route.docId} />
+          {route.name === "reader" ? (
+            <Reader
+              key={route.docId}
+              docId={route.docId}
+              daemonPort={health?.port ?? null}
+            />
+          ) : (
+            <CitationReader
+              key={`${route.hash}:${loc.search}`}
+              hash={route.hash}
+              search={loc.search}
+              daemonPort={health?.port ?? null}
+            />
+          )}
         </main>
       </div>
     );

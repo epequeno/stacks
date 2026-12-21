@@ -71,6 +71,11 @@ export const api = {
       `/api/docs/${id}`,
       opts?.signal ? { signal: opts.signal } : undefined,
     ),
+  docByHash: (hash: string, opts?: ApiOptions) =>
+    request<DocumentDetail>(
+      `/api/docs/by-hash/${encodeURIComponent(hash)}`,
+      opts?.signal ? { signal: opts.signal } : undefined,
+    ),
   docEvents: (id: number, limit = 100, opts?: ApiOptions) =>
     request<EventRow[]>(
       `/api/docs/${id}/events?limit=${limit}`,
@@ -85,7 +90,11 @@ export const api = {
     return request<ActivityEvent[]>(`/api/events?${qs.toString()}`);
   },
 
-  getState: (id: number) => request<ReadingState | null>(`/api/docs/${id}/state`),
+  getState: (id: number, opts?: ApiOptions) =>
+    request<ReadingState | null>(
+      `/api/docs/${id}/state`,
+      opts?.signal ? { signal: opts.signal } : undefined,
+    ),
   putState: (id: number, state: { page: number; offset: number; zoom: number | null }) =>
     request<ReadingState>(`/api/docs/${id}/state`, {
       ...jsonInit("PUT", state),
@@ -94,7 +103,11 @@ export const api = {
   opened: (id: number) =>
     request<void>(`/api/docs/${id}/opened`, { method: "POST" }),
 
-  annotations: (id: number) => request<Annotation[]>(`/api/docs/${id}/annotations`),
+  annotations: (id: number, opts?: ApiOptions) =>
+    request<Annotation[]>(
+      `/api/docs/${id}/annotations`,
+      opts?.signal ? { signal: opts.signal } : undefined,
+    ),
   createAnnotation: (
     id: number,
     body: {
@@ -122,8 +135,11 @@ export const api = {
   deleteAnnotation: (annId: number) =>
     request<void>(`/api/annotations/${annId}`, { method: "DELETE" }),
 
-  bookFolder: (id: number) =>
-    request<BookFolderMapping | null>(`/api/docs/${id}/book-folder`),
+  bookFolder: (id: number, opts?: ApiOptions) =>
+    request<BookFolderMapping | null>(
+      `/api/docs/${id}/book-folder`,
+      opts?.signal ? { signal: opts.signal } : undefined,
+    ),
   putBookFolder: (id: number, mapping: BookFolderMapping) =>
     request<BookFolderMapping>(
       `/api/docs/${id}/book-folder`,

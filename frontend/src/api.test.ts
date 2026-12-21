@@ -89,6 +89,20 @@ describe("api.rescan", () => {
     expect(patched.text).toBe("edited");
   });
 
+  it("looks up citation editions by hash", async () => {
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({}), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const hash = "a".repeat(64);
+    await api.docByHash(hash);
+    expect(String(fetchMock.mock.calls[0][0])).toBe(`/api/docs/by-hash/${hash}`);
+  });
+
   it("gets, replaces and unlinks book folder mappings", async () => {
     const fetchMock = vi.fn(
       async (_input: RequestInfo | URL, _init?: RequestInit) =>

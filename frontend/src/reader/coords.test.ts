@@ -4,6 +4,7 @@ import {
   clientRectsToPdfQuads,
   normalizeQuad,
   offsetToPdfY,
+  pdfPointToPageFractions,
   pdfYToOffset,
   quadToCssRect,
   type PdfViewportLike,
@@ -118,6 +119,33 @@ describe("coordinate helpers", () => {
       expect(css.width).toBeCloseTo(rects[i].right - rects[i].left, 6);
       expect(css.height).toBeCloseTo(rects[i].bottom - rects[i].top, 6);
     }
+  });
+
+  it("converts PDF points through unrotated and rotated page viewports", () => {
+    expect(
+      pdfPointToPageFractions(
+        { width: 612, height: 792, transform: [1, 0, 0, -1, 0, 792] },
+        72,
+        700,
+      ),
+    ).toEqual({
+      offsetX: 72 / 612,
+      offsetY: 92 / 792,
+    });
+    const rotated = pdfPointToPageFractions(
+      { width: 792, height: 612, transform: [0, 1, 1, 0, 0, 0] },
+      72,
+      700,
+    );
+    expect(rotated?.offsetX).toBeCloseTo(700 / 792, 6);
+    expect(rotated?.offsetY).toBeCloseTo(72 / 612, 6);
+    expect(
+      pdfPointToPageFractions(
+        { width: 612, height: 792, transform: [1, 0, 0, -1, 0, 792] },
+        Number.NaN,
+        700,
+      ),
+    ).toBeNull();
   });
 
   it("converts vertical offsets to PDF y and back", () => {

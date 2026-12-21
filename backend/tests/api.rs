@@ -88,6 +88,7 @@ async fn health_and_unknown_api_route() {
     assert_eq!(v["ok"], true);
     assert_eq!(v["counts"]["documents"], 0);
     assert_eq!(v["indexing"], false);
+    assert_eq!(v["port"], env.state.config.port);
 
     let (status, _, body) = send(
         &env.app,
@@ -653,6 +654,108 @@ async fn global_events_cursor_pages_events_with_equal_timestamps() {
 }
 
 #[tokio::test]
+async fn document_lookup_by_hash_validates_and_distinguishes_editions() {
+    let env = setup().await;
+    let hash = "a".repeat(64);
+    let other_hash = "b".repeat(64);
+    let id = env
+        .state
+        .db
+        .insert_document(&hash, "book.pdf", 100, 1, 1)
+        .unwrap();
+    env.state
+        .db
+        .update_document_metadata(id, Some(220), Some("Hash Edition"), Some("Ada"))
+        .unwrap();
+
+    for bad in ["abc", &"a".repeat(63), &"g".repeat(64)] {
+        let (status, _, body) = send(
+            &env.app,
+            Request::builder()
+                .uri(format!("/api/docs/by-hash/{bad}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "hash {bad}");
+        let error: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(error["error"].as_str().unwrap_or("").contains("64"));
+    }
+
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/by-hash/{other_hash}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    for candidate in [hash.clone(), hash.to_ascii_uppercase()] {
+        let (status, _, body) = send(
+            &env.app,
+            Request::builder()
+                .uri(format!("/api/docs/by-hash/{candidate}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let detail: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(detail["id"], id);
+        assert_eq!(detail["hash"], hash);
+        assert_eq!(detail["missing"], false);
+    }
+
+    env.state.db.set_document_missing(id, 500).unwrap();
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/by-hash/{hash}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let missing: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(missing["id"], id);
+    assert_eq!(missing["missing"], true);
+
+    env.state
+        .db
+        .update_document_path(id, "renamed.pdf", 100, 2, 600)
+        .unwrap();
+    let replacement = env
+        .state
+        .db
+        .insert_document(&other_hash, "renamed.pdf", 120, 3, 700)
+        .unwrap();
+    let (_, _, old_body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/by-hash/{hash}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    let old: serde_json::Value = serde_json::from_slice(&old_body).unwrap();
+    assert_eq!(old["id"], id);
+    assert_eq!(old["missing"], false);
+    let (_, _, new_body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/by-hash/{other_hash}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    let new_doc: serde_json::Value = serde_json::from_slice(&new_body).unwrap();
+    assert_eq!(new_doc["id"], replacement);
+    assert_ne!(new_doc["id"], old["id"]);
+}
+
+#[tokio::test]
 async fn book_folder_mapping_crud_validation_rollback_and_unlink() {
     let env = setup().await;
     let first = env
@@ -1075,6 +1178,26 @@ async fn spa_fallback_serves_index_for_client_routes() {
         &env.app,
         Request::builder()
             .uri("/read/42")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        headers
+            .get(header::CONTENT_TYPE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("text/html")
+    );
+    assert_eq!(body, b"<html>app</html>");
+
+    let citation = format!("/read/by-hash/{}?page=142", "a".repeat(64));
+    let (status, headers, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(&citation)
             .body(Body::empty())
             .unwrap(),
     )
