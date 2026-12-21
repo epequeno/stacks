@@ -4,7 +4,8 @@ import { api } from "../api";
 import { errorMessage, displayTitle, formatBytes } from "../format";
 import { catalogReturnHref, readCatalogReturn } from "../library/returnState";
 import { Link } from "../router";
-import type { Annotation, DocumentDetail } from "../types";
+import type { Annotation, BookFolderMapping, DocumentDetail } from "../types";
+import { ChapterPanel } from "../chapters/ChapterPanel";
 import { jumpTarget, sortAnnotations } from "./annotations";
 import { clamp, offsetToPdfY } from "./coords";
 import { isEditableTarget } from "./keyboard";
@@ -52,7 +53,10 @@ export function Reader({ docId }: { docId: number }) {
   const [pageInput, setPageInput] = useState("1");
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [toc, setToc] = useState<TocEntry[]>([]);
+  const [tocReady, setTocReady] = useState(false);
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
+  const [bookFolder, setBookFolder] = useState<BookFolderMapping | null>(null);
+  const [showChapter, setShowChapter] = useState(false);
   const [showToc, setShowToc] = useState(false);
   const [showNotes, setShowNotes] = useState(false);
   const [bookmarkOpen, setBookmarkOpen] = useState(false);
@@ -88,10 +92,16 @@ export function Reader({ docId }: { docId: number }) {
     setReady(false);
     setLoadError(null);
     saver.deactivate();
-    Promise.all([api.doc(docId), api.getState(docId), api.annotations(docId)])
-      .then(([d, state, anns]) => {
+    Promise.all([
+      api.doc(docId),
+      api.getState(docId),
+      api.annotations(docId),
+      api.bookFolder(docId),
+    ])
+      .then(([d, state, anns, folder]) => {
         if (cancelled) return;
         setDoc(d);
+        setBookFolder(folder);
         const page = state?.page ?? 1;
         const offset = state?.offset ?? 0;
         const savedZoom = state?.zoom ?? null;
@@ -183,20 +193,31 @@ export function Reader({ docId }: { docId: number }) {
   }, [ready, saver]);
 
   useEffect(() => {
-    if (!pdfDoc) return;
+    setTocReady(false);
+    if (!pdfDoc) {
+      setToc([]);
+      return;
+    }
     let cancelled = false;
     const run = async () => {
       const outline = (await pdfDoc.getOutline()) as RawOutlineNode[] | null;
       if (cancelled) return;
       if (!outline) {
         setToc([]);
+        setTocReady(true);
         return;
       }
       const entries = await resolveOutline(pdfDoc, outline);
-      if (!cancelled) setToc(entries);
+      if (!cancelled) {
+        setToc(entries);
+        setTocReady(true);
+      }
     };
     run().catch(() => {
-      if (!cancelled) setToc([]);
+      if (!cancelled) {
+        setToc([]);
+        setTocReady(true);
+      }
     });
     return () => {
       cancelled = true;
@@ -246,6 +267,7 @@ export function Reader({ docId }: { docId: number }) {
       setPageInput(String(target.page));
       if (narrow) {
         setShowNotes(false);
+        setShowChapter(false);
         window.requestAnimationFrame(() => viewerRef.current?.focus());
       }
     },
@@ -260,15 +282,32 @@ export function Reader({ docId }: { docId: number }) {
     [jumpToAnnotation],
   );
 
-  const runAction = useCallback(async (fn: () => Promise<void>) => {
+  const runAction = useCallback(async <T,>(fn: () => Promise<T>): Promise<T> => {
     setActionError(null);
     try {
-      await fn();
+      return await fn();
     } catch (e) {
       setActionError(errorMessage(e));
       throw e;
     }
   }, []);
+
+  const saveBookFolder = useCallback(
+    async (mapping: BookFolderMapping) =>
+      runAction(async () => {
+        const saved = await api.putBookFolder(docId, mapping);
+        setBookFolder(saved);
+        return saved;
+      }),
+    [docId, runAction],
+  );
+
+  const unlinkBookFolder = useCallback(async () => {
+    await runAction(async () => {
+      await api.deleteBookFolder(docId);
+      setBookFolder(null);
+    });
+  }, [docId, runAction]);
 
   const onCreateAnnotation = useCallback(
     async (body: NewAnnotation) => {
@@ -354,7 +393,10 @@ export function Reader({ docId }: { docId: number }) {
     (ann: Annotation) => {
       setSelectedAnnotationId(ann.id);
       setShowNotes(true);
-      if (narrow) setShowToc(false);
+      if (narrow) {
+        setShowToc(false);
+        setShowChapter(false);
+      }
     },
     [narrow],
   );
@@ -407,25 +449,55 @@ export function Reader({ docId }: { docId: number }) {
     );
   }, [changeZoom]);
 
-  const toggleToc = useCallback(() => {
-    setShowToc((prev) => {
-      const next = !prev;
-      if (next && narrow) setShowNotes(false);
-      return next;
-    });
+  const toggleChapter = useCallback(() => {
+    const next = !showChapter;
+    setShowChapter(next);
+    if (next) {
+      setShowToc(false);
+      if (narrow) setShowNotes(false);
+    }
+  }, [narrow, showChapter]);
+
+  const openNotesFromChapter = useCallback(() => {
+    setShowNotes(true);
+    if (narrow) setShowChapter(false);
   }, [narrow]);
+
+  const toggleToc = useCallback(() => {
+    const next = !showToc;
+    setShowToc(next);
+    if (next) {
+      setShowChapter(false);
+      if (narrow) setShowNotes(false);
+    }
+  }, [narrow, showToc]);
 
   const toggleNotes = useCallback(() => {
-    setShowNotes((prev) => {
-      const next = !prev;
-      if (next && narrow) setShowToc(false);
-      return next;
-    });
-  }, [narrow]);
+    const next = !showNotes;
+    setShowNotes(next);
+    if (next && narrow) {
+      setShowToc(false);
+      setShowChapter(false);
+    }
+  }, [narrow, showNotes]);
 
   useEffect(() => {
-    if (narrow && showToc && showNotes) setShowNotes(false);
-  }, [narrow, showToc, showNotes]);
+    if (!narrow) return;
+    if (showChapter) {
+      if (showToc) setShowToc(false);
+      if (showNotes) setShowNotes(false);
+    } else if (showToc && showNotes) {
+      setShowNotes(false);
+    }
+  }, [narrow, showToc, showNotes, showChapter]);
+
+  const selectedAnnotation = useMemo(
+    () =>
+      selectedAnnotationId == null
+        ? null
+        : annotations.find((ann) => ann.id === selectedAnnotationId) ?? null,
+    [annotations, selectedAnnotationId],
+  );
 
   // Keyboard navigation.
   useEffect(() => {
@@ -435,6 +507,7 @@ export function Reader({ docId }: { docId: number }) {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "Escape") {
         if (bookmarkOpen) setBookmarkOpen(false);
+        else if (showChapter) setShowChapter(false);
         else if (narrow && showToc) setShowToc(false);
         else if (narrow && showNotes) setShowNotes(false);
         else return;
@@ -490,6 +563,7 @@ export function Reader({ docId }: { docId: number }) {
     toggleNotes,
     narrow,
     bookmarkOpen,
+    showChapter,
     showToc,
     showNotes,
   ]);
@@ -598,6 +672,14 @@ export function Reader({ docId }: { docId: number }) {
           <div className="panel-toggles">
             <button
               type="button"
+              className={`btn-quiet${showChapter ? " active" : ""}`}
+              aria-pressed={showChapter}
+              onClick={toggleChapter}
+            >
+              Chapter
+            </button>
+            <button
+              type="button"
               className={`btn-quiet${showToc ? " active" : ""}`}
               aria-pressed={showToc}
               onClick={toggleToc}
@@ -704,6 +786,22 @@ export function Reader({ docId }: { docId: number }) {
       )}
 
       <div className="reader-body">
+        {showChapter && (
+          <ChapterPanel
+            mapping={bookFolder}
+            toc={toc}
+            tocReady={tocReady}
+            pageCount={numPages || doc.pages || 0}
+            currentPage={currentPage}
+            selectedAnnotation={selectedAnnotation}
+            annotations={annotations}
+            onSaveMapping={saveBookFolder}
+            onUnlink={unlinkBookFolder}
+            onJumpToAnnotation={jumpToAnnotation}
+            onShowNotes={openNotesFromChapter}
+            onClose={() => setShowChapter(false)}
+          />
+        )}
         {showToc && (
           <TocPanel
             entries={toc}
