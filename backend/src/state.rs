@@ -1,0 +1,171 @@
+use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::json;
+use tokio::sync::broadcast;
+
+use crate::config::Config;
+use crate::db::{Db, display_title};
+use crate::index::{ReconcileOutcome, reconcile};
+use crate::model::{DocumentSummary, ReadingState};
+use crate::thumbs::ThumbManager;
+
+#[derive(Clone, Debug)]
+pub struct SseMessage {
+    pub event: String,
+    pub data: String,
+}
+
+#[derive(Clone)]
+pub struct AppState {
+    pub config: Arc<Config>,
+    pub db: Arc<Db>,
+    pub tx: broadcast::Sender<SseMessage>,
+    pub indexing: Arc<AtomicBool>,
+    pub thumbs: ThumbManager,
+}
+
+pub fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+impl AppState {
+    pub fn broadcast(&self, event: &str, data: serde_json::Value) {
+        let _ = self.tx.send(SseMessage {
+            event: event.to_string(),
+            data: data.to_string(),
+        });
+    }
+}
+
+pub fn summary_from_state(state: &AppState, id: i64) -> Option<DocumentSummary> {
+    let detail = state.db.document_detail(id).ok()??;
+    let summary = DocumentSummary {
+        id: detail.id,
+        hash: detail.hash.clone(),
+        path: detail.path,
+        title: detail.title,
+        author: detail.author,
+        pages: detail.pages,
+        size: detail.size,
+        mtime_ms: detail.mtime_ms,
+        added_ms: detail.added_ms,
+        missing: detail.missing,
+        last_opened_ms: detail.last_opened_ms,
+        read_page: detail.read_state.map(|s: ReadingState| s.page),
+        has_thumb: state.thumbs.exists(&detail.hash),
+    };
+    Some(summary)
+}
+
+pub fn broadcast_activity_row(
+    state: &AppState,
+    doc_id: i64,
+    event_id: i64,
+    kind: &str,
+    ts_ms: i64,
+    detail: Option<&serde_json::Value>,
+) {
+    let Ok(Some(doc)) = state.db.document(doc_id) else {
+        return;
+    };
+    let title = display_title(&doc.title, &doc.path);
+    state.broadcast(
+        "activity",
+        json!({
+            "id": event_id,
+            "doc_id": doc_id,
+            "doc_title": title,
+            "kind": kind,
+            "ts_ms": ts_ms,
+            "detail": detail,
+        }),
+    );
+}
+
+pub fn broadcast_doc(state: &AppState, doc_id: i64) {
+    if let Some(summary) = summary_from_state(state, doc_id)
+        && let Ok(value) = serde_json::to_value(&summary)
+    {
+        state.broadcast("doc", value);
+    }
+}
+
+/// Run a full reconcile pass unless one is already running.
+pub async fn run_reconcile(
+    state: &AppState,
+    retry_hashes: HashSet<String>,
+) -> Result<Option<ReconcileOutcome>, String> {
+    if state
+        .indexing
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Ok(None);
+    }
+    state.broadcast("indexing", json!({ "active": true }));
+
+    let db = state.db.clone();
+    let books_dir = state.config.books_dir.clone();
+    let now = now_ms();
+    let joined = tokio::task::spawn_blocking(move || reconcile(&db, &books_dir, now)).await;
+
+    let result = match joined {
+        Ok(Ok(outcome)) => Ok(outcome),
+        Ok(Err(e)) => Err(format!("reconcile failed: {e}")),
+        Err(e) => Err(format!("reconcile task failed: {e}")),
+    };
+
+    let outcome = match result {
+        Ok(o) => o,
+        Err(e) => {
+            state.indexing.store(false, Ordering::SeqCst);
+            state.broadcast("indexing", json!({ "active": false }));
+            tracing::error!("{e}");
+            return Err(e);
+        }
+    };
+
+    let mut affected: BTreeSet<i64> = BTreeSet::new();
+    for ev in &outcome.events {
+        affected.insert(ev.doc_id);
+        broadcast_activity_row(
+            state,
+            ev.doc_id,
+            ev.id,
+            &ev.kind,
+            ev.ts_ms,
+            ev.detail.as_ref(),
+        );
+    }
+    for id in &affected {
+        broadcast_doc(state, *id);
+    }
+
+    // Queue thumbnails/metadata for every non-missing document without a cover.
+    if let Ok(docs) = state.db.documents_snapshot() {
+        let thumbs_dir = state.config.thumbs_dir();
+        let _ = std::fs::create_dir_all(&thumbs_dir);
+        for doc in docs {
+            if doc.missing_ms.is_some() {
+                continue;
+            }
+            let retry = retry_hashes.contains(&doc.hash);
+            state.thumbs.enqueue_if_needed(
+                doc.id,
+                &doc.hash,
+                state.config.books_dir.join(&doc.path),
+                retry,
+            );
+        }
+    }
+
+    state.indexing.store(false, Ordering::SeqCst);
+    state.broadcast("indexing", json!({ "active": false }));
+    Ok(Some(outcome))
+}

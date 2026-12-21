@@ -1,0 +1,436 @@
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use book_reader::api::build_router;
+use book_reader::config::Config;
+use book_reader::db::Db;
+use book_reader::state::AppState;
+use book_reader::thumbs::ThumbManager;
+use http_body_util::BodyExt;
+use tower::ServiceExt;
+
+struct TestEnv {
+    app: Router,
+    state: AppState,
+    _root: tempfile::TempDir,
+}
+
+async fn setup() -> TestEnv {
+    let root = tempfile::tempdir().unwrap();
+    let books = root.path().join("books");
+    fs::create_dir_all(&books).unwrap();
+    let db = Arc::new(Db::open_memory().unwrap());
+    let (tx, _) = tokio::sync::broadcast::channel(64);
+    let thumbs = ThumbManager::start(db.clone(), root.path().join("cache/thumbs"), tx.clone(), 1);
+    let config = Config {
+        books_dir: books,
+        port: 0,
+        data_dir: root.path().join("data"),
+        cache_dir: root.path().join("cache"),
+        frontend_dist: None,
+    };
+    let state = AppState {
+        config: Arc::new(config),
+        db,
+        tx,
+        indexing: Arc::new(AtomicBool::new(false)),
+        thumbs,
+    };
+    let app = build_router(state.clone());
+    TestEnv {
+        app,
+        state,
+        _root: root,
+    }
+}
+
+async fn send(app: &Router, req: Request<Body>) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let bytes = resp
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes()
+        .to_vec();
+    (status, headers, bytes)
+}
+
+fn json_body(method: &str, uri: &str, value: serde_json::Value) -> Request<Body> {
+    Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(value.to_string()))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn health_and_unknown_api_route() {
+    let env = setup().await;
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri("/api/health")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["counts"]["documents"], 0);
+    assert_eq!(v["indexing"], false);
+
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri("/api/nope")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(v["error"].is_string());
+}
+
+#[tokio::test]
+async fn range_serving_returns_206_and_416() {
+    let env = setup().await;
+    let bytes = b"0123456789";
+    fs::write(env.state.config.books_dir.join("a.pdf"), bytes).unwrap();
+    let id = env
+        .state
+        .db
+        .insert_document("hash-a", "a.pdf", bytes.len() as i64, 1, 1)
+        .unwrap();
+
+    let (status, headers, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/{id}/file"))
+            .header(header::RANGE, "bytes=2-5")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(headers.get(header::ACCEPT_RANGES).unwrap(), "bytes");
+    assert_eq!(headers.get(header::CONTENT_RANGE).unwrap(), "bytes 2-5/10");
+    assert_eq!(headers.get(header::CONTENT_LENGTH).unwrap(), "4");
+    assert_eq!(body, b"2345");
+
+    let (status, headers, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/{id}/file"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers.get(header::CONTENT_TYPE).unwrap(),
+        "application/pdf"
+    );
+    assert_eq!(headers.get(header::ACCEPT_RANGES).unwrap(), "bytes");
+    assert_eq!(body, bytes);
+
+    let (status, headers, _) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/{id}/file"))
+            .header(header::RANGE, "bytes=50-")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(headers.get(header::CONTENT_RANGE).unwrap(), "bytes */10");
+}
+
+#[tokio::test]
+async fn annotation_crud_via_api() {
+    let env = setup().await;
+    let id = env
+        .state
+        .db
+        .insert_document("hash-a", "a.pdf", 10, 1, 1)
+        .unwrap();
+
+    let (status, _, _) = send(
+        &env.app,
+        json_body(
+            "POST",
+            &format!("/api/docs/{id}/annotations"),
+            serde_json::json!({"kind": "bogus", "page": 1}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let quads = serde_json::json!([[0.1, 0.2, 0.3, 0.4]]);
+    let (status, _, body) = send(
+        &env.app,
+        json_body(
+            "POST",
+            &format!("/api/docs/{id}/annotations"),
+            serde_json::json!({
+                "kind": "highlight",
+                "page": 2,
+                "quads": quads,
+                "color": "yellow",
+                "text": "excerpt"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let created: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let ann_id = created["id"].as_i64().unwrap();
+    assert_eq!(created["quads"], quads);
+    assert_eq!(created["color"], "yellow");
+
+    let (status, _, body) = send(
+        &env.app,
+        json_body(
+            "PATCH",
+            &format!("/api/annotations/{ann_id}"),
+            serde_json::json!({"color": "green", "text": "updated"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let patched: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(patched["color"], "green");
+    assert_eq!(patched["text"], "updated");
+    assert_eq!(patched["quads"], quads);
+
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/{id}/annotations"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["id"], ann_id);
+
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/annotations/{ann_id}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, _, _) = send(
+        &env.app,
+        json_body(
+            "PATCH",
+            &format!("/api/annotations/{ann_id}"),
+            serde_json::json!({"color": "red"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn reading_state_logs_progress_only_when_page_changes() {
+    let env = setup().await;
+    let id = env
+        .state
+        .db
+        .insert_document("hash-a", "a.pdf", 10, 1, 1)
+        .unwrap();
+
+    let (status, _, body) = send(
+        &env.app,
+        json_body(
+            "PUT",
+            &format!("/api/docs/{id}/state"),
+            serde_json::json!({"page": 3, "offset": 0.1, "zoom": null}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let saved: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(saved["page"], 3);
+
+    // Same page, different offset: no new progress event.
+    let (status, _, _) = send(
+        &env.app,
+        json_body(
+            "PUT",
+            &format!("/api/docs/{id}/state"),
+            serde_json::json!({"page": 3, "offset": 0.5}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _, _) = send(
+        &env.app,
+        json_body(
+            "PUT",
+            &format!("/api/docs/{id}/state"),
+            serde_json::json!({"page": 7, "offset": 0.0, "zoom": 1.5}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/{id}/state"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let state: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(state["page"], 7);
+    assert_eq!(state["zoom"], 1.5);
+
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/docs/{id}/opened"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let events = env.state.db.events_for_doc(id, 100).unwrap();
+    let kinds: Vec<&str> = events.iter().map(|e| e.kind.as_str()).collect();
+    assert_eq!(kinds, vec!["opened", "progress", "progress"]);
+    let pages: Vec<i64> = events
+        .iter()
+        .filter(|e| e.kind == "progress")
+        .map(|e| e.detail.as_ref().unwrap()["page"].as_i64().unwrap())
+        .collect();
+    assert_eq!(pages, vec![7, 3]);
+}
+
+#[tokio::test]
+async fn finishing_last_page_logs_finished_once_per_open() {
+    let env = setup().await;
+    let id = env
+        .state
+        .db
+        .insert_document("hash-a", "a.pdf", 10, 1, 1)
+        .unwrap();
+    env.state
+        .db
+        .update_document_metadata(id, Some(10), None, None)
+        .unwrap();
+
+    let body = serde_json::json!({"page": 10, "offset": 0.97, "zoom": null});
+    for _ in 0..2 {
+        let (status, _, _) = send(
+            &env.app,
+            json_body("PUT", &format!("/api/docs/{id}/state"), body.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let finished = || {
+        env.state
+            .db
+            .events_for_doc(id, 100)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.kind == "finished")
+            .count()
+    };
+    assert_eq!(finished(), 1);
+
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/docs/{id}/opened"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _, _) = send(
+        &env.app,
+        json_body("PUT", &format!("/api/docs/{id}/state"), body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(finished(), 2);
+}
+
+#[tokio::test]
+async fn spa_fallback_serves_index_for_client_routes() {
+    let mut env = setup().await;
+    let dist: PathBuf = env._root.path().join("dist");
+    fs::create_dir_all(&dist).unwrap();
+    fs::write(dist.join("index.html"), "<html>app</html>").unwrap();
+    fs::write(dist.join("asset.js"), "console.log(1)").unwrap();
+    let mut config = (*env.state.config).clone();
+    config.frontend_dist = Some(dist);
+    env.state.config = Arc::new(config);
+    env.app = build_router(env.state.clone());
+
+    let (status, headers, body) = send(
+        &env.app,
+        Request::builder()
+            .uri("/read/42")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        headers
+            .get(header::CONTENT_TYPE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("text/html")
+    );
+    assert_eq!(body, b"<html>app</html>");
+
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri("/asset.js")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"console.log(1)");
+
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .uri("/api/unknown")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
