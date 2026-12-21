@@ -40,7 +40,7 @@ These are **suggested paths**, not a claim that the files exist. A user may keep
 
 ### Persist only the link and confirmed chapter data
 
-Proposed additions to `backend/src/db.rs`, `model.rs`, `api.rs`, `frontend/src/types.ts` and `api.ts`. These contracts do **not** exist in the current application.
+Implemented by P5 in `backend/src/db.rs`, `model.rs`, `api.rs`, `frontend/src/types.ts`, `api.ts` and `frontend/src/chapters/chapters.ts`.
 
 1. Add the next versioned `PRAGMA user_version` migration after any P4 changes. Run it transactionally. Use the existing document ID as the foreign key to the unique hash-backed document. Do not store the PDF path as an identity.
 2. A `book_folders` row has `doc_id` as primary key, `vault` and relative `folder`. `chapter_notes` rows reference that mapping and contain `first_page`, `last_page`, `filename`. Enforce positive ordered bounds, unique start and unique filename per document. Check overlap across rows before replacing the set. Deleting the mapping removes only its chapter rows.

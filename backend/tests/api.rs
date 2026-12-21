@@ -653,6 +653,413 @@ async fn global_events_cursor_pages_events_with_equal_timestamps() {
 }
 
 #[tokio::test]
+async fn book_folder_mapping_crud_validation_rollback_and_unlink() {
+    let env = setup().await;
+    let first = env
+        .state
+        .db
+        .insert_document("hash-first", "first.pdf", 100, 1, 1)
+        .unwrap();
+    env.state
+        .db
+        .update_document_metadata(first, Some(220), Some("The Algorithm Design Manual"), None)
+        .unwrap();
+    let second = env
+        .state
+        .db
+        .insert_document("hash-second", "second.pdf", 100, 1, 2)
+        .unwrap();
+    env.state
+        .db
+        .update_document_metadata(second, Some(220), None, None)
+        .unwrap();
+
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .uri("/api/docs/999/book-folder")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = send(
+        &env.app,
+        json_body(
+            "PUT",
+            "/api/docs/999/book-folder",
+            serde_json::json!({"vault":"Fieldbook","folder":"Books","chapters":[]}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/{first}/book-folder"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        serde_json::Value::Null
+    );
+
+    let mapping = serde_json::json!({
+        "vault": "Fieldbook",
+        "folder": "Books/The Algorithm Design Manual",
+        "chapters": [
+            {"first_page": 125, "last_page": 170, "filename": "05 - Graph traversal.md"},
+            {"first_page": 97, "last_page": 124, "filename": "04 - Sorting and searching.md"},
+            {"first_page": 171, "last_page": 220, "filename": "06 - Weighted graphs.md"}
+        ]
+    });
+    let invalid_cases = [
+        (
+            serde_json::json!({"vault": " ", "folder": "Books", "chapters": []}),
+            "vault",
+        ),
+        (
+            serde_json::json!({"vault": "Fieldbook", "folder": "../Books", "chapters": []}),
+            "folder",
+        ),
+        (
+            serde_json::json!({"vault": "Fieldbook", "folder": "Books", "chapters": [{"first_page": 1, "last_page": 1, "filename": "notes.txt"}]}),
+            "filename",
+        ),
+        (
+            serde_json::json!({"vault": "Fieldbook", "folder": "Books", "chapters": [{"first_page": 1, "last_page": 221, "filename": "a.md"}]}),
+            "exceeds",
+        ),
+        (
+            serde_json::json!({"vault": "Fieldbook", "folder": "Books", "chapters": [
+                {"first_page": 10, "last_page": 20, "filename": "a.md"},
+                {"first_page": 15, "last_page": 25, "filename": "b.md"}
+            ]}),
+            "overlap",
+        ),
+        (
+            serde_json::json!({"vault": "Fieldbook", "folder": "Books", "chapters": [
+                {"first_page": 10, "last_page": 20, "filename": "a.md"},
+                {"first_page": 21, "last_page": 30, "filename": "a.md"}
+            ]}),
+            "duplicate chapter filename",
+        ),
+        (
+            serde_json::json!({"vault": "Fieldbook", "folder": "Books", "chapters": [
+                {"first_page": 10, "last_page": 20, "filename": "a.md"},
+                {"first_page": 10, "last_page": 25, "filename": "b.md"}
+            ]}),
+            "duplicate chapter start",
+        ),
+    ];
+    for (bad, needle) in invalid_cases {
+        let (status, _, body) = send(
+            &env.app,
+            json_body("PUT", &format!("/api/docs/{first}/book-folder"), bad),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "expected rejection for {needle}"
+        );
+        let error = serde_json::from_slice::<serde_json::Value>(&body).unwrap();
+        assert!(
+            error["error"].as_str().unwrap_or_default().contains(needle),
+            "error {:?} should contain {:?}",
+            error["error"],
+            needle
+        );
+    }
+
+    let (status, _, body) = send(
+        &env.app,
+        json_body(
+            "PUT",
+            &format!("/api/docs/{first}/book-folder"),
+            mapping.clone(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let saved: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(saved["vault"], "Fieldbook");
+    assert_eq!(saved["chapters"][0]["first_page"], 97);
+    assert_eq!(saved["chapters"].as_array().unwrap().len(), 3);
+
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/{first}/book-folder"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        saved
+    );
+
+    // A rejected replacement leaves the saved mapping untouched.
+    let (status, _, _) = send(
+        &env.app,
+        json_body(
+            "PUT",
+            &format!("/api/docs/{first}/book-folder"),
+            serde_json::json!({"vault":"Changed","folder":"Changed","chapters":[
+                {"first_page": 10, "last_page": 20, "filename": "x.txt"}
+            ]}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/{first}/book-folder"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        saved
+    );
+
+    // Same chapter names are valid on a second document.
+    let (status, _, _) = send(
+        &env.app,
+        json_body(
+            "PUT",
+            &format!("/api/docs/{second}/book-folder"),
+            mapping.clone(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/{second}/book-folder"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    env.state
+        .db
+        .upsert_reading_state(first, 8, 0.2, None, 200)
+        .unwrap();
+    env.state.db.add_event(first, "opened", 201, None).unwrap();
+    env.state
+        .db
+        .insert_annotation(
+            first,
+            "note",
+            8,
+            None,
+            None,
+            Some("keep"),
+            None,
+            None,
+            None,
+            202,
+        )
+        .unwrap();
+    let external = env
+        ._root
+        .path()
+        .join("Fieldbook/Books/The Algorithm Design Manual/05 - Graph traversal.md");
+    fs::create_dir_all(external.parent().unwrap()).unwrap();
+    fs::write(&external, "external text").unwrap();
+
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/docs/{first}/book-folder"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(body.is_empty());
+    let (_, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/{first}/book-folder"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        serde_json::Value::Null
+    );
+    assert_eq!(env.state.db.reading_state(first).unwrap().unwrap().page, 8);
+    assert_eq!(env.state.db.annotations_for_doc(first).unwrap().len(), 1);
+    assert_eq!(env.state.db.events_for_doc(first, 10).unwrap().len(), 1);
+    assert_eq!(fs::read_to_string(&external).unwrap(), "external text");
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/{second}/book-folder"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Partial setup with no confirmed chapter rows is valid.
+    let (status, _, _) = send(
+        &env.app,
+        json_body(
+            "PUT",
+            &format!("/api/docs/{second}/book-folder"),
+            serde_json::json!({"vault":"Fieldbook","folder":"Books","chapters":[]}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/{second}/book-folder"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let cleared: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(cleared["chapters"], serde_json::json!([]));
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .method("DELETE")
+            .uri("/api/docs/999/book-folder")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn book_folder_follows_rename_missing_return_and_not_changed_edition() {
+    let env = setup().await;
+    let file = env.state.config.books_dir.join("book.pdf");
+    fs::write(&file, b"%PDF-1.4 original edition").unwrap();
+    book_reader::index::reconcile(&env.state.db, &env.state.config.books_dir, 1_000).unwrap();
+    let original = env
+        .state
+        .db
+        .documents_snapshot()
+        .unwrap()
+        .into_iter()
+        .find(|d| d.path == "book.pdf")
+        .unwrap()
+        .id;
+    let mapping = serde_json::json!({
+        "vault": "Fieldbook",
+        "folder": "Books/Algorithm",
+        "chapters": [{"first_page": 97, "last_page": 124, "filename": "04 - Sorting.md"}]
+    });
+    let (status, _, _) = send(
+        &env.app,
+        json_body(
+            "PUT",
+            &format!("/api/docs/{original}/book-folder"),
+            mapping.clone(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let renamed = env.state.config.books_dir.join("renamed.pdf");
+    fs::rename(&file, &renamed).unwrap();
+    book_reader::index::reconcile(&env.state.db, &env.state.config.books_dir, 2_000).unwrap();
+    let doc = env.state.db.document(original).unwrap().unwrap();
+    assert_eq!(doc.path, "renamed.pdf");
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/{original}/book-folder"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        mapping
+    );
+
+    fs::remove_file(&renamed).unwrap();
+    book_reader::index::reconcile(&env.state.db, &env.state.config.books_dir, 3_000).unwrap();
+    assert!(
+        env.state
+            .db
+            .document(original)
+            .unwrap()
+            .unwrap()
+            .missing_ms
+            .is_some()
+    );
+    let (_, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/{original}/book-folder"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        mapping
+    );
+
+    fs::write(&renamed, b"%PDF-1.4 original edition").unwrap();
+    book_reader::index::reconcile(&env.state.db, &env.state.config.books_dir, 4_000).unwrap();
+    assert!(
+        env.state
+            .db
+            .document(original)
+            .unwrap()
+            .unwrap()
+            .missing_ms
+            .is_none()
+    );
+
+    fs::write(&renamed, b"%PDF-1.4 changed edition with different bytes").unwrap();
+    book_reader::index::reconcile(&env.state.db, &env.state.config.books_dir, 5_000).unwrap();
+    let docs = env.state.db.documents_snapshot().unwrap();
+    let replacement = docs
+        .into_iter()
+        .find(|d| d.path == "renamed.pdf" && d.missing_ms.is_none())
+        .unwrap();
+    assert_ne!(replacement.id, original);
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/{}/book-folder", replacement.id))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        serde_json::Value::Null
+    );
+}
+
+#[tokio::test]
 async fn spa_fallback_serves_index_for_client_routes() {
     let mut env = setup().await;
     let dist: PathBuf = env._root.path().join("dist");

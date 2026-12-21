@@ -89,6 +89,34 @@ describe("api.rescan", () => {
     expect(patched.text).toBe("edited");
   });
 
+  it("gets, replaces and unlinks book folder mappings", async () => {
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify(null), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await api.bookFolder(7);
+    expect(String(fetchMock.mock.calls[0][0])).toBe("/api/docs/7/book-folder");
+
+    await api.putBookFolder(7, {
+      vault: "Fieldbook",
+      folder: "Books/The Algorithm Design Manual",
+      chapters: [{ first_page: 125, last_page: 170, filename: "05 - Graph traversal.md" }],
+    });
+    const putCall = fetchMock.mock.calls[1];
+    expect(String(putCall[0])).toBe("/api/docs/7/book-folder");
+    expect(putCall[1]?.method).toBe("PUT");
+    expect(JSON.parse(String(putCall[1]?.body)).chapters[0].first_page).toBe(125);
+
+    await api.deleteBookFolder(7);
+    const deleteCall = fetchMock.mock.calls[2];
+    expect(String(deleteCall[0])).toBe("/api/docs/7/book-folder");
+    expect(deleteCall[1]?.method).toBe("DELETE");
+  });
+
   it("keeps error messages from non-empty error responses", async () => {
     vi.stubGlobal(
       "fetch",

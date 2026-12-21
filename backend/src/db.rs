@@ -6,8 +6,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
 use crate::model::{
-    ActivityEvent, Annotation, AnnotationCounts, AnnotationPatch, DirCount, DocRecord,
-    DocumentDetail, DocumentSummary, EventRow, IgnoredFile, LibraryQuery, ReadingState,
+    ActivityEvent, Annotation, AnnotationCounts, AnnotationPatch, BookFolderMapping, ChapterNote,
+    DirCount, DocRecord, DocumentDetail, DocumentSummary, EventRow, IgnoredFile, LibraryQuery,
+    ReadingState,
 };
 
 pub type Result<T, E = rusqlite::Error> = std::result::Result<T, E>;
@@ -65,6 +66,20 @@ CREATE INDEX IF NOT EXISTS idx_documents_missing ON documents(missing_ms);
 CREATE INDEX IF NOT EXISTS idx_events_doc_ts ON events(doc_id, ts_ms DESC);
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts_ms DESC);
 CREATE INDEX IF NOT EXISTS idx_annotations_doc_page ON annotations(doc_id, page);
+CREATE TABLE IF NOT EXISTS book_folders (
+  doc_id INTEGER PRIMARY KEY REFERENCES documents(id),
+  vault TEXT NOT NULL,
+  folder TEXT NOT NULL,
+  updated_ms INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chapter_notes (
+  doc_id INTEGER NOT NULL REFERENCES book_folders(doc_id) ON DELETE CASCADE,
+  first_page INTEGER NOT NULL CHECK (first_page >= 1),
+  last_page INTEGER NOT NULL CHECK (last_page >= first_page),
+  filename TEXT NOT NULL,
+  PRIMARY KEY (doc_id, first_page),
+  UNIQUE (doc_id, filename)
+);
 "#;
 
 pub struct Db {
@@ -167,6 +182,30 @@ fn migrate_v1_to_v2(conn: &mut Connection) -> Result<()> {
     Ok(())
 }
 
+const CHAPTER_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS book_folders (
+  doc_id INTEGER PRIMARY KEY REFERENCES documents(id),
+  vault TEXT NOT NULL,
+  folder TEXT NOT NULL,
+  updated_ms INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chapter_notes (
+  doc_id INTEGER NOT NULL REFERENCES book_folders(doc_id) ON DELETE CASCADE,
+  first_page INTEGER NOT NULL CHECK (first_page >= 1),
+  last_page INTEGER NOT NULL CHECK (last_page >= first_page),
+  filename TEXT NOT NULL,
+  PRIMARY KEY (doc_id, first_page),
+  UNIQUE (doc_id, filename)
+);
+"#;
+
+fn migrate_v2_to_v3(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(CHAPTER_SCHEMA)?;
+    tx.commit()?;
+    Ok(())
+}
+
 fn row_to_doc(row: &rusqlite::Row<'_>) -> rusqlite::Result<DocRecord> {
     Ok(DocRecord {
         id: row.get(0)?,
@@ -207,13 +246,19 @@ impl Db {
         match version {
             0 => {
                 conn.execute_batch(SCHEMA)?;
-                conn.pragma_update(None, "user_version", 2)?;
+                conn.pragma_update(None, "user_version", 3)?;
             }
             1 => {
                 migrate_v1_to_v2(&mut conn)?;
                 conn.pragma_update(None, "user_version", 2)?;
+                migrate_v2_to_v3(&mut conn)?;
+                conn.pragma_update(None, "user_version", 3)?;
             }
-            2 => {}
+            2 => {
+                migrate_v2_to_v3(&mut conn)?;
+                conn.pragma_update(None, "user_version", 3)?;
+            }
+            3 => {}
             _ => return Err(rusqlite::Error::InvalidQuery),
         }
         Ok(Self {
@@ -576,6 +621,97 @@ impl Db {
         let n = tx.execute("DELETE FROM annotations WHERE id = ?1", params![id])?;
         tx.commit()?;
         Ok(n > 0)
+    }
+
+    pub fn book_folder(&self, doc_id: i64) -> Result<Option<BookFolderMapping>> {
+        let conn = self.conn.lock().unwrap();
+        let folder: Option<(String, String)> = conn
+            .query_row(
+                "SELECT vault, folder FROM book_folders WHERE doc_id = ?1",
+                params![doc_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((vault, folder)) = folder else {
+            return Ok(None);
+        };
+        let mut stmt = conn.prepare(
+            "SELECT first_page, last_page, filename FROM chapter_notes
+             WHERE doc_id = ?1 ORDER BY first_page ASC",
+        )?;
+        let rows = stmt.query_map(params![doc_id], |r| {
+            Ok(ChapterNote {
+                first_page: r.get(0)?,
+                last_page: r.get(1)?,
+                filename: r.get(2)?,
+            })
+        })?;
+        let chapters = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(Some(BookFolderMapping {
+            vault,
+            folder,
+            chapters,
+        }))
+    }
+
+    pub fn put_book_folder(
+        &self,
+        doc_id: i64,
+        mapping: &BookFolderMapping,
+        updated_ms: i64,
+    ) -> Result<BookFolderMapping> {
+        let mut chapters = mapping.chapters.clone();
+        chapters.sort_by_key(|chapter| chapter.first_page);
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO book_folders (doc_id, vault, folder, updated_ms)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(doc_id) DO UPDATE SET
+               vault = excluded.vault,
+               folder = excluded.folder,
+               updated_ms = excluded.updated_ms",
+            params![doc_id, mapping.vault, mapping.folder, updated_ms],
+        )?;
+        tx.execute(
+            "DELETE FROM chapter_notes WHERE doc_id = ?1",
+            params![doc_id],
+        )?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO chapter_notes (doc_id, first_page, last_page, filename)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for chapter in &chapters {
+                stmt.execute(params![
+                    doc_id,
+                    chapter.first_page,
+                    chapter.last_page,
+                    chapter.filename
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(BookFolderMapping {
+            vault: mapping.vault.clone(),
+            folder: mapping.folder.clone(),
+            chapters,
+        })
+    }
+
+    pub fn delete_book_folder(&self, doc_id: i64) -> Result<bool> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "DELETE FROM chapter_notes WHERE doc_id = ?1",
+            params![doc_id],
+        )?;
+        let deleted = tx.execute(
+            "DELETE FROM book_folders WHERE doc_id = ?1",
+            params![doc_id],
+        )?;
+        tx.commit()?;
+        Ok(deleted > 0)
     }
 
     pub fn finished_since_last_open(&self, doc_id: i64) -> Result<bool> {
@@ -1138,10 +1274,171 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 2);
+        assert_eq!(version, 3);
         drop(conn);
         let reopened = Db::open(&path).unwrap();
         assert!(reopened.annotation(10).unwrap().is_some());
+    }
+
+    #[test]
+    fn migration_v2_adds_chapter_mapping_tables_and_preserves_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+            conn.execute_batch(V2_SCHEMA_FOR_TEST).unwrap();
+            conn.pragma_update(None, "user_version", 2).unwrap();
+            conn.execute(
+                "INSERT INTO documents (id, hash, path, size, mtime_ms, pages, added_ms, last_seen_ms)
+                 VALUES (1, 'h', 'a.pdf', 100, 10, 220, 1, 1)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO reading_state (doc_id, page, offset, zoom, updated_ms)
+                 VALUES (1, 12, 0.4, 1.25, 20)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO events (doc_id, kind, ts_ms, detail) VALUES (1, 'progress', 30, NULL)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO annotations (id, doc_id, kind, page, quads, color, text, anchor_x, anchor_y, parent_id, created_ms, updated_ms)
+                 VALUES (7, 1, 'note', 12, NULL, NULL, 'kept', NULL, NULL, NULL, 1, 1)",
+                [],
+            )
+            .unwrap();
+        }
+
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.reading_state(1).unwrap().unwrap().page, 12);
+        assert_eq!(db.reading_state(1).unwrap().unwrap().zoom, Some(1.25));
+        assert_eq!(
+            db.annotation(7).unwrap().unwrap().text.as_deref(),
+            Some("kept")
+        );
+        assert_eq!(db.events_for_doc(1, 10).unwrap().len(), 1);
+
+        let mapping = BookFolderMapping {
+            vault: "Fieldbook".into(),
+            folder: "Books/Algorithm".into(),
+            chapters: vec![ChapterNote {
+                first_page: 97,
+                last_page: 220,
+                filename: "04 - Sorting.md".into(),
+            }],
+        };
+        let saved = db.put_book_folder(1, &mapping, 50).unwrap();
+        assert_eq!(saved, mapping);
+        assert_eq!(db.book_folder(1).unwrap(), Some(mapping));
+        drop(db);
+
+        let conn = Connection::open(&path).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 3);
+        drop(conn);
+        let reopened = Db::open(&path).unwrap();
+        assert_eq!(
+            reopened.book_folder(1).unwrap().unwrap().chapters[0].filename,
+            "04 - Sorting.md"
+        );
+        assert_eq!(reopened.reading_state(1).unwrap().unwrap().page, 12);
+    }
+
+    #[test]
+    fn book_folder_crud_rollback_unlink_and_second_document() {
+        let db = Db::open_memory().unwrap();
+        let first = add_doc(&db, "h1", "first.pdf", 1, 1);
+        let second = add_doc(&db, "h2", "second.pdf", 1, 2);
+        db.upsert_reading_state(first, 7, 0.3, None, 100).unwrap();
+        db.add_event(first, "opened", 101, None).unwrap();
+        db.insert_annotation(
+            first,
+            "note",
+            7,
+            None,
+            None,
+            Some("keep me"),
+            None,
+            None,
+            None,
+            102,
+        )
+        .unwrap();
+
+        let mapping = BookFolderMapping {
+            vault: "Fieldbook".into(),
+            folder: "Books/The Algorithm Design Manual".into(),
+            chapters: vec![
+                ChapterNote {
+                    first_page: 125,
+                    last_page: 170,
+                    filename: "05 - Graph traversal.md".into(),
+                },
+                ChapterNote {
+                    first_page: 97,
+                    last_page: 124,
+                    filename: "04 - Sorting and searching.md".into(),
+                },
+                ChapterNote {
+                    first_page: 171,
+                    last_page: 220,
+                    filename: "06 - Weighted graphs.md".into(),
+                },
+            ],
+        };
+        let saved = db.put_book_folder(first, &mapping, 10).unwrap();
+        assert_eq!(
+            saved
+                .chapters
+                .iter()
+                .map(|c| c.first_page)
+                .collect::<Vec<_>>(),
+            vec![97, 125, 171]
+        );
+        assert_eq!(db.book_folder(first).unwrap().unwrap().vault, "Fieldbook");
+        assert_eq!(db.book_folder(second).unwrap(), None);
+
+        // Identical chapter names and folder are valid on another document.
+        db.put_book_folder(second, &mapping, 11).unwrap();
+        assert_eq!(db.book_folder(second).unwrap().unwrap().chapters.len(), 3);
+
+        // A bad replacement rolls back and keeps the previous mapping.
+        let bad = BookFolderMapping {
+            vault: "Other".into(),
+            folder: "Books/Other".into(),
+            chapters: vec![
+                ChapterNote {
+                    first_page: 10,
+                    last_page: 20,
+                    filename: "dup.md".into(),
+                },
+                ChapterNote {
+                    first_page: 10,
+                    last_page: 30,
+                    filename: "dup2.md".into(),
+                },
+            ],
+        };
+        assert!(db.put_book_folder(first, &bad, 12).is_err());
+        let kept = db.book_folder(first).unwrap().unwrap();
+        assert_eq!(kept.vault, "Fieldbook");
+        assert_eq!(kept.folder, "Books/The Algorithm Design Manual");
+        assert_eq!(kept.chapters.len(), 3);
+
+        assert!(db.delete_book_folder(first).unwrap());
+        assert!(!db.delete_book_folder(first).unwrap());
+        assert_eq!(db.book_folder(first).unwrap(), None);
+        assert_eq!(db.book_folder(second).unwrap().unwrap().chapters.len(), 3);
+        assert_eq!(db.reading_state(first).unwrap().unwrap().page, 7);
+        assert_eq!(db.events_for_doc(first, 10).unwrap().len(), 1);
+        assert_eq!(db.annotations_for_doc(first).unwrap().len(), 1);
     }
 
     #[test]
@@ -1206,6 +1503,50 @@ mod tests {
         assert!(!db.delete_annotation(a.id).unwrap());
         assert_eq!(db.annotation_counts(id).unwrap().highlight, 0);
     }
+
+    const V2_SCHEMA_FOR_TEST: &str = r#"
+CREATE TABLE documents (
+  id INTEGER PRIMARY KEY,
+  hash TEXT NOT NULL UNIQUE,
+  path TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  mtime_ms INTEGER NOT NULL,
+  pages INTEGER,
+  title TEXT,
+  author TEXT,
+  added_ms INTEGER NOT NULL,
+  last_seen_ms INTEGER NOT NULL,
+  missing_ms INTEGER
+);
+CREATE TABLE events (
+  id INTEGER PRIMARY KEY,
+  doc_id INTEGER NOT NULL REFERENCES documents(id),
+  kind TEXT NOT NULL,
+  ts_ms INTEGER NOT NULL,
+  detail TEXT
+);
+CREATE TABLE reading_state (
+  doc_id INTEGER PRIMARY KEY REFERENCES documents(id),
+  page INTEGER NOT NULL,
+  offset REAL NOT NULL,
+  zoom REAL,
+  updated_ms INTEGER NOT NULL
+);
+CREATE TABLE annotations (
+  id INTEGER PRIMARY KEY,
+  doc_id INTEGER NOT NULL REFERENCES documents(id),
+  kind TEXT NOT NULL,
+  page INTEGER NOT NULL,
+  quads TEXT,
+  color TEXT,
+  text TEXT,
+  anchor_x REAL,
+  anchor_y REAL,
+  parent_id INTEGER REFERENCES annotations(id) ON DELETE SET NULL,
+  created_ms INTEGER NOT NULL,
+  updated_ms INTEGER NOT NULL
+);
+"#;
 
     const V1_SCHEMA_FOR_TEST: &str = r#"
 CREATE TABLE documents (

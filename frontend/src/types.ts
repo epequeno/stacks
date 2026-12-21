@@ -85,6 +85,18 @@ export interface DirCount {
   count: number;
 }
 
+export interface ChapterNote {
+  first_page: number;
+  last_page: number;
+  filename: string;
+}
+
+export interface BookFolderMapping {
+  vault: string;
+  folder: string;
+  chapters: ChapterNote[];
+}
+
 export interface Health {
   ok: boolean;
   books_dir: string;

@@ -20,7 +20,10 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
 use tokio_stream::wrappers::{BroadcastStream, IntervalStream};
 use tokio_util::io::ReaderStream;
 
-use crate::model::{AnnotationPatch, DocumentDetail, LibraryQuery, ReadingState};
+use crate::model::{
+    AnnotationPatch, BookFolderMapping, DocumentDetail, LibraryQuery, ReadingState,
+    validate_book_folder_mapping,
+};
 use crate::state::{AppState, broadcast_activity_row, now_ms, run_reconcile};
 
 pub struct ApiError {
@@ -82,6 +85,12 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/annotations/{id}",
             patch(patch_annotation).delete(delete_annotation),
+        )
+        .route(
+            "/docs/{id}/book-folder",
+            get(get_book_folder)
+                .put(put_book_folder)
+                .delete(delete_book_folder),
         )
         .fallback(api_not_found);
 
@@ -386,6 +395,40 @@ async fn doc_thumb(
         return Ok((StatusCode::ACCEPTED, Json(json!({ "status": "queued" }))).into_response());
     }
     Err(ApiError::not_found("thumbnail not available"))
+}
+
+async fn get_book_folder(
+    State(state): State<AppState>,
+    AxPath(id): AxPath<i64>,
+) -> Result<Json<Option<BookFolderMapping>>, ApiError> {
+    if state.db.document(id)?.is_none() {
+        return Err(ApiError::not_found("document not found"));
+    }
+    Ok(Json(state.db.book_folder(id)?))
+}
+
+async fn put_book_folder(
+    State(state): State<AppState>,
+    AxPath(id): AxPath<i64>,
+    Json(body): Json<BookFolderMapping>,
+) -> Result<Json<BookFolderMapping>, ApiError> {
+    let Some(doc) = state.db.document(id)? else {
+        return Err(ApiError::not_found("document not found"));
+    };
+    validate_book_folder_mapping(&body, doc.pages).map_err(ApiError::bad_request)?;
+    let saved = state.db.put_book_folder(id, &body, now_ms())?;
+    Ok(Json(saved))
+}
+
+async fn delete_book_folder(
+    State(state): State<AppState>,
+    AxPath(id): AxPath<i64>,
+) -> Result<StatusCode, ApiError> {
+    if state.db.document(id)?.is_none() {
+        return Err(ApiError::not_found("document not found"));
+    }
+    state.db.delete_book_folder(id)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn get_state(

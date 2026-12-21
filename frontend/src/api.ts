@@ -1,6 +1,7 @@
 import type {
   ActivityEvent,
   Annotation,
+  BookFolderMapping,
   DirCount,
   DocumentDetail,
   DocumentSummary,
@@ -120,6 +121,16 @@ export const api = {
   ) => request<Annotation>(`/api/annotations/${annId}`, jsonInit("PATCH", body)),
   deleteAnnotation: (annId: number) =>
     request<void>(`/api/annotations/${annId}`, { method: "DELETE" }),
+
+  bookFolder: (id: number) =>
+    request<BookFolderMapping | null>(`/api/docs/${id}/book-folder`),
+  putBookFolder: (id: number, mapping: BookFolderMapping) =>
+    request<BookFolderMapping>(
+      `/api/docs/${id}/book-folder`,
+      jsonInit("PUT", mapping),
+    ),
+  deleteBookFolder: (id: number) =>
+    request<void>(`/api/docs/${id}/book-folder`, { method: "DELETE" }),
 
   rescan: () => request<void>("/api/rescan", { method: "POST" }),
 

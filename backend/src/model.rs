@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -127,6 +129,128 @@ pub struct AnnotationPatch {
     pub anchor_y: Option<f64>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub parent_id: Option<Option<i64>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChapterNote {
+    pub first_page: i64,
+    pub last_page: i64,
+    pub filename: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BookFolderMapping {
+    pub vault: String,
+    pub folder: String,
+    pub chapters: Vec<ChapterNote>,
+}
+
+fn validate_folder(folder: &str) -> Result<(), String> {
+    if folder.trim().is_empty() {
+        return Err("folder must be nonempty".into());
+    }
+    if folder.contains('\\') || folder.chars().any(char::is_control) {
+        return Err("folder must not contain backslashes or control characters".into());
+    }
+    let segments: Vec<&str> = folder.split('/').collect();
+    if segments.iter().any(|segment| segment.trim().is_empty()) {
+        return Err("folder must not contain empty segments".into());
+    }
+    if segments
+        .iter()
+        .any(|segment| *segment == "." || *segment == "..")
+    {
+        return Err("folder must not contain dot or parent segments".into());
+    }
+    Ok(())
+}
+
+fn validate_chapter_filename(filename: &str) -> Result<(), String> {
+    if filename.trim().is_empty() {
+        return Err("chapter filename must be nonempty".into());
+    }
+    if filename.contains('/') || filename.contains('\\') || filename.chars().any(char::is_control) {
+        return Err(format!(
+            "chapter filename must not contain path separators or control characters: {filename}"
+        ));
+    }
+    if !filename.ends_with(".md") {
+        return Err(format!("chapter filename must end with .md: {filename}"));
+    }
+    let stem = &filename[..filename.len() - 3];
+    if stem.trim().is_empty() || stem == "." || stem == ".." {
+        return Err(format!(
+            "chapter filename must have a name before .md: {filename}"
+        ));
+    }
+    Ok(())
+}
+
+pub fn validate_book_folder_mapping(
+    mapping: &BookFolderMapping,
+    page_count: Option<i64>,
+) -> Result<(), String> {
+    if mapping.vault.trim().is_empty() {
+        return Err("vault must be nonempty".into());
+    }
+    if mapping.vault == "." || mapping.vault == ".." {
+        return Err("vault must not be a dot segment".into());
+    }
+    if mapping.vault.contains('/')
+        || mapping.vault.contains('\\')
+        || mapping.vault.chars().any(char::is_control)
+    {
+        return Err("vault must not contain path separators or control characters".into());
+    }
+    validate_folder(&mapping.folder)?;
+
+    let mut sorted: Vec<&ChapterNote> = mapping.chapters.iter().collect();
+    sorted.sort_by_key(|chapter| chapter.first_page);
+    let mut filenames = HashSet::new();
+    let mut previous: Option<&ChapterNote> = None;
+
+    for chapter in sorted {
+        validate_chapter_filename(&chapter.filename)?;
+        if !filenames.insert(chapter.filename.as_str()) {
+            return Err(format!("duplicate chapter filename: {}", chapter.filename));
+        }
+        if chapter.first_page < 1 {
+            return Err(format!(
+                "chapter first_page must be a positive integer: {}",
+                chapter.first_page
+            ));
+        }
+        if chapter.last_page < chapter.first_page {
+            return Err(format!(
+                "chapter last_page must not precede first_page: {}",
+                chapter.last_page
+            ));
+        }
+        if let Some(max_pages) = page_count
+            && chapter.last_page > max_pages
+        {
+            return Err(format!(
+                "chapter range {}–{} exceeds PDF page count {}",
+                chapter.first_page, chapter.last_page, max_pages
+            ));
+        }
+        if let Some(prev) = previous {
+            if chapter.first_page == prev.first_page {
+                return Err(format!(
+                    "duplicate chapter start page: {}",
+                    chapter.first_page
+                ));
+            }
+            if chapter.first_page <= prev.last_page {
+                return Err(format!(
+                    "chapter ranges overlap: {}–{} and {}–{}",
+                    prev.first_page, prev.last_page, chapter.first_page, chapter.last_page
+                ));
+            }
+        }
+        previous = Some(chapter);
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Serialize)]
