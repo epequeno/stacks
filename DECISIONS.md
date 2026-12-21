@@ -46,6 +46,7 @@ Open `docs/` as the project Obsidian vault. It is not the user's reading vault o
 
 ## Implementation notes
 
+- **Catalog P1 shell.** Default presentation is list sorted by recently modified. `q`, `dir`, `filter`, `sort`, `view` (default list omitted) and `selected` are URL state in `frontend/src/library/query.ts`. Debounced search replaces history; deliberate changes push; view changes don't refetch or reset loaded rows; stale list responses are ignored. Nested subjects derive from `/api/dirs`; counts only come from authoritative health/directory data. The rail collapses below 901px. Fonts are bundled Source Sans 3 and Source Serif 4 woff2 files with OFL notices under `frontend/public/fonts/`. `api.rescan` now accepts empty 202 response bodies. The inspector remains a dismissible overlay until P2.
 - **Duplicates by hash.** The schema makes `documents.hash` UNIQUE, so identical bytes found at multiple paths
   collapse to one document (the existing document path wins). On the configured books folder, startup scanned many
   PDF files and indexed unique documents; others are byte-identical duplicates. To keep later

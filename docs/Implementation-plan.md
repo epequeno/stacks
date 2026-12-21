@@ -18,7 +18,8 @@
 
 Check a phase only after its acceptance checks pass. Record a short evidence note next to the checkbox: revision, commands and results, relevant screenshots or measurements, and any unverified external behavior.
 
-- [ ] **P1 · Catalog shell and navigation.** Establish presentation and URL state before replacing the result views. [P1 work](Catalog-and-reader.md#p1-catalog-shell)
+- [x] **P1 · Catalog shell and navigation.** Establish presentation and URL state before replacing the result views. [P1 work](Catalog-and-reader.md#p1-catalog-shell)
+  - Verified 2026-12-21 on a 12-PDF temp fixture: 39 Vitest tests pass, typecheck and build pass. Chromium checks covered deep-link state, list/grid history, nested subjects, Activity back navigation, debounced replace-history search, stale-response cancellation, drawer focus/Escape return, rescan, and 1440/768/375 layouts in light and dark modes. No horizontal overflow; no external resource origins.
 - [ ] **P2 · Results, inspector and activity.** Ship B and B1 against the current API, including live changes. [P2 work](Catalog-and-reader.md#p2-results-and-inspector)
 - [ ] **P3 · Reader layout and position.** Ship B2, B4 and B5 page geometry, zoom and panel behavior. [P3 work](Catalog-and-reader.md#p3-reader-layout)
 - [ ] **P4 · Local annotation experience.** Ship B3–B5 selection, note editing and bookmarks. Prove this release works without Obsidian. [P4 work](Catalog-and-reader.md#p4-local-marks)

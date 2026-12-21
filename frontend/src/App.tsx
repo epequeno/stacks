@@ -1,16 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import type { Health } from "./types";
+import type { DirCount, Health } from "./types";
 import { Link, matchRoute, useLocation } from "./router";
 import { Library } from "./library/Library";
 import { Activity } from "./activity/Activity";
 import { Reader } from "./reader/Reader";
 import { useSse } from "./useSse";
+import { errorMessage } from "./format";
+import { parseLibraryQuery } from "./library/query";
+import { CatalogShell } from "./catalog/Shell";
 
 export default function App() {
   const loc = useLocation();
   const route = matchRoute(loc.pathname);
   const [health, setHealth] = useState<Health | null>(null);
+  const [dirs, setDirs] = useState<DirCount[]>([]);
+  const [dirsError, setDirsError] = useState<string | null>(null);
+  const [rescanState, setRescanState] = useState<"idle" | "working">("idle");
+  const [rescanError, setRescanError] = useState<string | null>(null);
   const [scannedAt, setScannedAt] = useState(0);
   const refreshTimer = useRef<number | undefined>(undefined);
   const scheduleHealthRefresh = useCallback(() => {
@@ -45,54 +52,95 @@ export default function App() {
     };
   }, [loc.pathname, scannedAt]);
 
-  const onRescan = async () => {
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .dirs()
+      .then((data) => {
+        if (cancelled) return;
+        setDirs(data);
+        setDirsError(null);
+      })
+      .catch((e) => {
+        if (!cancelled) setDirsError(errorMessage(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [scannedAt]);
+
+  const onRescan = useCallback(async () => {
+    if (rescanState === "working") return;
+    setRescanState("working");
+    setRescanError(null);
     try {
       await api.rescan();
       setScannedAt((n) => n + 1);
-    } catch {
-      // ignore
+    } catch (e) {
+      setRescanError(errorMessage(e));
+    } finally {
+      setRescanState("idle");
     }
-  };
+  }, [rescanState]);
+
+  const healthStatus = health
+    ? health.indexing
+      ? `Indexing… ${health.counts.indexed} of ${health.counts.documents}`
+      : `${health.counts.indexed} books${health.counts.missing ? ` · ${health.counts.missing} missing` : ""}`
+    : null;
+
+  if (route.name === "reader" && route.docId != null) {
+    return (
+      <div className="app app-reader">
+        <header className="topbar">
+          <div className="topbar-left">
+            <Link to="/" className="brand">
+              Stacks
+            </Link>
+            <span className="brand-note">local books</span>
+          </div>
+          <div className="topbar-right">
+            {health && (
+              <span className="status" title={health.books_dir}>
+                {healthStatus}
+              </span>
+            )}
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={onRescan}
+              disabled={rescanState === "working"}
+            >
+              {rescanState === "working" ? "Rescanning…" : "Rescan"}
+            </button>
+          </div>
+        </header>
+        <main className="reader-main">
+          <Reader key={route.docId} docId={route.docId} />
+        </main>
+      </div>
+    );
+  }
+
+  const query = parseLibraryQuery(new URLSearchParams(loc.search));
+  const shellRoute =
+    route.name === "activity" ? "activity" : route.name === "notfound" ? "notfound" : "library";
 
   return (
-    <div className={`app ${route.name === "reader" ? "app-reader" : ""}`}>
-      <header className="topbar">
-        <div className="topbar-left">
-          <Link to="/" className="brand">
-            Stacks
-          </Link>
-          <span className="brand-note">local books</span>
-        </div>
-        <nav className="topbar-nav" aria-label="Main">
-          <Link
-            to="/"
-            className={route.name === "library" || route.name === "reader" ? "active" : ""}
-          >
-            Library
-          </Link>
-          <Link to="/activity" className={route.name === "activity" ? "active" : ""}>
-            Activity
-          </Link>
-        </nav>
-        <div className="topbar-right">
-          {health && (
-            <span className="status" title={health.books_dir}>
-              {health.indexing
-                ? `Indexing… ${health.counts.indexed} of ${health.counts.documents}`
-                : `${health.counts.indexed} books${health.counts.missing ? ` · ${health.counts.missing} missing` : ""}`}
-            </span>
-          )}
-          <button type="button" className="btn-quiet" onClick={onRescan}>
-            Rescan
-          </button>
-        </div>
-      </header>
-      <main className={route.name === "reader" ? "reader-main" : "page-main"}>
-        {route.name === "library" && <Library />}
+    <div className="app app-catalog">
+      <CatalogShell
+        route={shellRoute}
+        search={loc.search}
+        query={query}
+        health={health}
+        dirs={dirs}
+        dirsError={dirsError}
+        rescanState={rescanState}
+        rescanError={rescanError}
+        onRescan={onRescan}
+      >
+        {route.name === "library" && <Library health={health} />}
         {route.name === "activity" && <Activity />}
-        {route.name === "reader" && route.docId != null && (
-          <Reader key={route.docId} docId={route.docId} />
-        )}
         {route.name === "notfound" && (
           <section className="empty-state">
             <h1>Page not found</h1>
@@ -102,7 +150,7 @@ export default function App() {
             </Link>
           </section>
         )}
-      </main>
+      </CatalogShell>
     </div>
   );
 }

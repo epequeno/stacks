@@ -10,18 +10,21 @@ import {
   formatDateTime,
   kindLabel,
 } from "../format";
-import { Link, useSearchParams } from "../router";
+import { Link, navigate, useSearchParams } from "../router";
 import type {
-  ActivityEvent,
-  DirCount,
   DocumentDetail,
   DocumentSummary,
   EventRow,
   Health,
-  LibraryFilter,
   LibrarySort,
 } from "../types";
 import { useSse } from "../useSse";
+import { Icon } from "../catalog/Icon";
+import {
+  libraryHref,
+  parseLibraryQuery,
+  type LibraryQueryPatch,
+} from "./query";
 
 const PAGE = 60;
 
@@ -32,11 +35,7 @@ const SORT_LABELS: Record<LibrarySort, string> = {
   added: "Recently added",
 };
 
-const FILTER_LABELS: Record<LibraryFilter, string> = {
-  all: "All books",
-  unread: "Unread",
-  missing: "Missing",
-};
+type DetailsHandler = (id: number, opener: HTMLButtonElement) => void;
 
 interface CoverDoc {
   id: number;
@@ -75,11 +74,22 @@ function docProgress(doc: DocumentSummary): number | null {
   return Math.min(100, Math.max(0, (doc.read_page / doc.pages) * 100));
 }
 
-function BookCard({ doc, onDetails }: { doc: DocumentSummary; onDetails: (id: number) => void }) {
+function BookCard({
+  doc,
+  selected,
+  onDetails,
+}: {
+  doc: DocumentSummary;
+  selected: boolean;
+  onDetails: DetailsHandler;
+}) {
   const title = displayTitle(doc.title, doc.path);
   const progress = docProgress(doc);
   return (
-    <article className={`book-card${doc.missing ? " is-missing" : ""}`}>
+    <article
+      className={`book-card${doc.missing ? " is-missing" : ""}${selected ? " is-selected" : ""}`}
+      aria-current={selected ? "true" : undefined}
+    >
       <Link to={`/read/${doc.id}`} className="cover-link" aria-label={`Read ${title}`}>
         <div className="cover">
           <Cover doc={doc} />
@@ -112,8 +122,10 @@ function BookCard({ doc, onDetails }: { doc: DocumentSummary; onDetails: (id: nu
         <button
           type="button"
           className="link-button"
-          onClick={() => onDetails(doc.id)}
+          onClick={(e) => onDetails(doc.id, e.currentTarget)}
           aria-label={`Details for ${title}`}
+          aria-expanded={selected}
+          aria-controls="book-details"
         >
           Details &amp; timeline
         </button>
@@ -122,10 +134,21 @@ function BookCard({ doc, onDetails }: { doc: DocumentSummary; onDetails: (id: nu
   );
 }
 
-function BookRow({ doc, onDetails }: { doc: DocumentSummary; onDetails: (id: number) => void }) {
+function BookRow({
+  doc,
+  selected,
+  onDetails,
+}: {
+  doc: DocumentSummary;
+  selected: boolean;
+  onDetails: DetailsHandler;
+}) {
   const title = displayTitle(doc.title, doc.path);
   return (
-    <div className={`book-row${doc.missing ? " is-missing" : ""}`}>
+    <div
+      className={`book-row${doc.missing ? " is-missing" : ""}${selected ? " is-selected" : ""}`}
+      aria-current={selected ? "true" : undefined}
+    >
       <div className="row-cover">
         <Cover doc={doc} />
       </div>
@@ -143,7 +166,13 @@ function BookRow({ doc, onDetails }: { doc: DocumentSummary; onDetails: (id: num
       <div className="row-cell">
         {doc.read_page != null ? `p. ${doc.read_page}` : doc.missing ? "Missing" : "—"}
       </div>
-      <button type="button" className="link-button" onClick={() => onDetails(doc.id)}>
+      <button
+        type="button"
+        className="link-button"
+        onClick={(e) => onDetails(doc.id, e.currentTarget)}
+        aria-expanded={selected}
+        aria-controls="book-details"
+      >
         Details
       </button>
     </div>
@@ -185,7 +214,7 @@ function DetailDrawer({ id, onClose }: { id: number; onClose: () => void }) {
 
   const title = doc ? displayTitle(doc.title, doc.path) : "Book details";
   return (
-    <aside className="drawer" aria-label="Book details">
+    <aside id="book-details" className="drawer" role="dialog" aria-label="Book details">
       <div className="drawer-head">
         <h2>{title}</h2>
         <button ref={closeRef} type="button" className="btn-quiet" onClick={onClose}>
@@ -268,51 +297,51 @@ function DetailDrawer({ id, onClose }: { id: number; onClose: () => void }) {
   );
 }
 
-export function Library() {
-  const [params, setParams] = useSearchParams();
-  const sortParam = params.get("sort");
-  const sort: LibrarySort =
-    sortParam === "recent_read" || sortParam === "title" || sortParam === "added"
-      ? sortParam
-      : "recent_modified";
-  const filterParam = params.get("filter");
-  const filter: LibraryFilter =
-    filterParam === "unread" || filterParam === "missing" ? filterParam : "all";
-  const dir = params.get("dir") ?? "";
-  const q = params.get("q") ?? "";
-  const view = params.get("view") === "list" ? "list" : "grid";
+export function Library({ health }: { health: Health | null }) {
+  const [params] = useSearchParams();
+  const query = parseLibraryQuery(params);
+  const { q, dir, filter, sort, view, selected } = query;
 
   const [qInput, setQInput] = useState(q);
   const [items, setItems] = useState<DocumentSummary[]>([]);
-  const [dirs, setDirs] = useState<DirCount[]>([]);
-  const [health, setHealth] = useState<Health | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [indexing, setIndexing] = useState(false);
   const [syncTick, setSyncTick] = useState(0);
-  const [detailsId, setDetailsId] = useState<number | null>(null);
 
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const openerRef = useRef<HTMLButtonElement | null>(null);
   const itemsRef = useRef<DocumentSummary[]>([]);
   itemsRef.current = items;
   const queryKey = `${sort}|${filter}|${dir}|${q}`;
-  const lastQueryKey = useRef(queryKey);
+  const queryKeyRef = useRef(queryKey);
+  queryKeyRef.current = queryKey;
+  const lastQueryKey = useRef<string | null>(null);
   const refreshTimer = useRef<number | undefined>(undefined);
+  const indexing = health?.indexing ?? false;
+
+  const updateParam = useCallback(
+    (patch: LibraryQueryPatch, opts: { replace?: boolean } = {}) => {
+      navigate(libraryHref(window.location.pathname, window.location.search, patch), {
+        replace: opts.replace ?? false,
+      });
+    },
+    [],
+  );
 
   useEffect(() => {
     setQInput(q);
   }, [q]);
 
   useEffect(() => {
+    const nextQ = qInput.trim();
+    if (nextQ === q) return;
     const timer = window.setTimeout(() => {
-      const paramsNow = new URLSearchParams(window.location.search);
-      if ((paramsNow.get("q") ?? "") !== qInput) {
-        setParams({ q: qInput.trim() || null });
-      }
+      updateParam({ q: nextQ || null, selected: null }, { replace: true });
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [qInput, setParams]);
+  }, [qInput, q, updateParam]);
 
   useEffect(() => {
     let cancelled = false;
@@ -320,6 +349,10 @@ export function Library() {
     setError(null);
     const isSameQuery = lastQueryKey.current === queryKey;
     lastQueryKey.current = queryKey;
+    if (!isSameQuery) {
+      setItems([]);
+      setHasMore(false);
+    }
     const limit = isSameQuery ? Math.min(500, Math.max(PAGE, itemsRef.current.length)) : PAGE;
     api
       .library({
@@ -347,27 +380,6 @@ export function Library() {
     };
   }, [sort, filter, dir, q, syncTick]);
 
-  useEffect(() => {
-    api
-      .dirs()
-      .then(setDirs)
-      .catch(() => {});
-  }, [syncTick]);
-
-  const loadHealth = useCallback(() => {
-    api
-      .health()
-      .then((h) => {
-        setHealth(h);
-        setIndexing(h.indexing);
-      })
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    loadHealth();
-  }, [loadHealth, syncTick]);
-
   const scheduleSync = useCallback(() => {
     window.clearTimeout(refreshTimer.current);
     refreshTimer.current = window.setTimeout(() => setSyncTick((n) => n + 1), 350);
@@ -382,11 +394,7 @@ export function Library() {
       scheduleSync();
     },
     indexing: (data: { active: boolean }) => {
-      setIndexing(data.active);
-      if (!data.active) {
-        setSyncTick((n) => n + 1);
-        loadHealth();
-      }
+      if (!data.active) setSyncTick((n) => n + 1);
     },
   });
 
@@ -398,6 +406,7 @@ export function Library() {
   );
 
   const loadMore = async () => {
+    const requestedKey = queryKey;
     setLoadingMore(true);
     try {
       const data = await api.library({
@@ -408,23 +417,39 @@ export function Library() {
         limit: PAGE,
         offset: items.length,
       });
+      if (queryKeyRef.current !== requestedKey) return;
       setItems((prev) => [...prev, ...data]);
       setHasMore(data.length === PAGE);
     } catch (e) {
-      setError(errorMessage(e));
+      if (queryKeyRef.current === requestedKey) setError(errorMessage(e));
     } finally {
       setLoadingMore(false);
     }
   };
 
-  const updateParam = (patch: Record<string, string | null>) => {
-    setParams(patch);
-  };
+  const openDetails: DetailsHandler = useCallback(
+    (id, opener) => {
+      openerRef.current = opener;
+      updateParam({ selected: id });
+    },
+    [updateParam],
+  );
 
-  const setSort = (value: LibrarySort) =>
-    updateParam({ sort: value === "recent_modified" ? null : value });
-  const setFilter = (value: LibraryFilter) =>
-    updateParam({ filter: value === "all" ? null : value });
+  const closeDetails = useCallback(() => {
+    updateParam({ selected: null }, { replace: true });
+    const opener = openerRef.current;
+    openerRef.current = null;
+    window.requestAnimationFrame(() => {
+      if (opener?.isConnected) opener.focus();
+      else headingRef.current?.focus();
+    });
+  }, [updateParam]);
+
+  useEffect(() => {
+    if (selected == null) openerRef.current = null;
+  }, [selected]);
+
+  const setSort = (value: LibrarySort) => updateParam({ sort: value });
   const booksLabel = health
     ? health.books_dir.replace(/^\/home\/[^/]+\//, "~/")
     : "books";
@@ -433,7 +458,9 @@ export function Library() {
     <div className="library-page">
       <section className="library-head">
         <div>
-          <h1>Library</h1>
+          <h1 ref={headingRef} tabIndex={-1}>
+            Library
+          </h1>
           <p className="lede">
             {health
               ? `${health.counts.indexed} indexed PDFs${health.counts.missing ? `, ${health.counts.missing} missing` : ""} in ${booksLabel}`
@@ -451,14 +478,17 @@ export function Library() {
       <section className="toolbar" aria-label="Library filters">
         <label className="field field-search">
           <span>Search</span>
-          <input
-            type="search"
-            value={qInput}
-            onChange={(e) => setQInput(e.target.value)}
-            placeholder="Title, author, or path"
-          />
+          <div className="search-wrap">
+            <Icon name="search" size={16} />
+            <input
+              type="search"
+              value={qInput}
+              onChange={(e) => setQInput(e.target.value)}
+              placeholder="Title, author, or path"
+            />
+          </div>
         </label>
-        <label className="field">
+        <label className="field field-sort">
           <span>Sort</span>
           <select value={sort} onChange={(e) => setSort(e.target.value as LibrarySort)}>
             {(Object.keys(SORT_LABELS) as LibrarySort[]).map((key) => (
@@ -468,50 +498,24 @@ export function Library() {
             ))}
           </select>
         </label>
-        <label className="field">
-          <span>Filter</span>
-          <select
-            value={filter}
-            onChange={(e) => setFilter(e.target.value as LibraryFilter)}
-          >
-            {(Object.keys(FILTER_LABELS) as LibraryFilter[]).map((key) => (
-              <option key={key} value={key}>
-                {FILTER_LABELS[key]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field field-dir">
-          <span>Subject</span>
-          <select value={dir} onChange={(e) => updateParam({ dir: e.target.value || null })}>
-            <option value="">All subjects</option>
-            {dirs.map((d) => {
-              const depth = d.path.split("/").length - 1;
-              return (
-                <option key={d.path} value={d.path}>
-                  {"\u00a0\u00a0".repeat(depth)}
-                  {dirLabel(d.path)} ({d.count})
-                </option>
-              );
-            })}
-          </select>
-        </label>
         <div className="segmented" role="group" aria-label="View">
-          <button
-            type="button"
-            className={view === "grid" ? "active" : ""}
-            aria-pressed={view === "grid"}
-            onClick={() => updateParam({ view: null })}
-          >
-            Grid
-          </button>
           <button
             type="button"
             className={view === "list" ? "active" : ""}
             aria-pressed={view === "list"}
             onClick={() => updateParam({ view: "list" })}
           >
-            List
+            <Icon name="list" size={15} />
+            <span>List</span>
+          </button>
+          <button
+            type="button"
+            className={view === "grid" ? "active" : ""}
+            aria-pressed={view === "grid"}
+            onClick={() => updateParam({ view: "grid" })}
+          >
+            <Icon name="grid" size={15} />
+            <span>Grid</span>
           </button>
         </div>
       </section>
@@ -553,7 +557,9 @@ export function Library() {
             <button
               type="button"
               className="btn"
-              onClick={() => setParams({ q: null, dir: null, filter: null })}
+              onClick={() =>
+                updateParam({ q: null, dir: null, filter: "all", selected: null })
+              }
             >
               Clear filters
             </button>
@@ -564,7 +570,12 @@ export function Library() {
       {items.length > 0 && view === "grid" && (
         <div className="shelf">
           {items.map((doc) => (
-            <BookCard key={doc.id} doc={doc} onDetails={setDetailsId} />
+            <BookCard
+              key={doc.id}
+              doc={doc}
+              selected={selected === doc.id}
+              onDetails={openDetails}
+            />
           ))}
         </div>
       )}
@@ -581,7 +592,12 @@ export function Library() {
             <span />
           </div>
           {items.map((doc) => (
-            <BookRow key={doc.id} doc={doc} onDetails={setDetailsId} />
+            <BookRow
+              key={doc.id}
+              doc={doc}
+              selected={selected === doc.id}
+              onDetails={openDetails}
+            />
           ))}
         </div>
       )}
@@ -600,9 +616,7 @@ export function Library() {
         </div>
       )}
 
-      {detailsId != null && (
-        <DetailDrawer id={detailsId} onClose={() => setDetailsId(null)} />
-      )}
+      {selected != null && <DetailDrawer id={selected} onClose={closeDetails} />}
     </div>
   );
 }

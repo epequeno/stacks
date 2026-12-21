@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useState,
   type AnchorHTMLAttributes,
@@ -39,18 +40,21 @@ export function useSearchParams(): [
 ] {
   const loc = useLocation();
   const params = new URLSearchParams(loc.search);
-  const update = (
-    patch: Record<string, string | null>,
-    opts: { replace?: boolean } = { replace: true },
-  ) => {
-    const next = new URLSearchParams(window.location.search);
-    for (const [k, v] of Object.entries(patch)) {
-      if (v == null || v === "") next.delete(k);
-      else next.set(k, v);
-    }
-    const qs = next.toString();
-    navigate(`${window.location.pathname}${qs ? `?${qs}` : ""}`, opts);
-  };
+  const update = useCallback(
+    (
+      patch: Record<string, string | null>,
+      opts: { replace?: boolean } = { replace: true },
+    ) => {
+      const next = new URLSearchParams(window.location.search);
+      for (const [k, v] of Object.entries(patch)) {
+        if (v == null || v === "") next.delete(k);
+        else next.set(k, v);
+      }
+      const qs = next.toString();
+      navigate(`${window.location.pathname}${qs ? `?${qs}` : ""}`, opts);
+    },
+    [],
+  );
   return [params, update];
 }
 
