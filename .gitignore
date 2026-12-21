@@ -9,4 +9,8 @@ dist/
 .DS_Store
 backend/test-tmp/
 frontend/public/pdfjs/
-backend/test-tmp/
+
+# Share only the project vault's portable note settings.
+/docs/.obsidian/*
+!/docs/.obsidian/app.json
+/docs/.trash/

@@ -2,6 +2,48 @@
 
 Deviations and choices not locked by `PLAN.md`. Append newest entries at the top.
 
+## Next iteration: Catalog and chapter notes
+
+The [phased implementation plan](docs/Implementation-plan.md) follows the original M1–M4 handoff.
+design option B is the target for the redesign. B9–B11 replace the single-note setup in B6–B7;
+B8 remains the citation return behavior. These are design targets, not shipped features.
+Open `docs/` as the project Obsidian vault. It is not the user's reading vault or an app default.
+
+## Future proposal: one Obsidian folder per book (not implemented)
+
+- **Ownership.** Keep reading state, highlight text and PDF coordinates, bookmarks, and short notes in
+  Stacks. Keep long-form Markdown in Obsidian. No vault scanning, background sync, plugin, or writes to
+  the vault or books root. Reading and annotation must still work without Obsidian.
+- **Link a folder, not a single note.** Save the vault name or ID and vault-relative book folder locally
+  against the hash-backed document. Preview the destination before saving. Changing or unlinking the
+  folder must not move or delete files. A renamed folder or chapter file may require relinking.
+- **One Markdown file per chapter.** Preview numbered filenames from the PDF outline, using chapter
+  entries rather than subsections. For example, pages 125–170, including section 5.4 on page 142, map
+  to `Books/The Algorithm Design Manual/05 - Graph traversal.md`. Resolve the selected mark's page
+  first, otherwise the visible page. Show the target and allow an explicit choice before opening.
+- **Editable chapter boundaries.** Use one-based PDF page numbers, not printed labels. End a chapter
+  immediately before the next chapter starts, or at the last PDF page. Allow manual ranges and filenames
+  when the outline is absent, nested by part, ambiguous or wrong. Preserve edits across rescans. Flag
+  overlaps, gaps and conflicting filenames rather than guessing. Reject absolute paths, traversal and
+  path separators in chapter filenames. Test boundaries, missing outlines and overrides first.
+- **Open and create are separate.** Saving the mapping creates nothing. On explicit action, construct an
+  encoded [Obsidian URI](https://help.obsidian.md/Extending+Obsidian/Obsidian+URI) for `open` using the
+  vault and file. Offer `new` only after confirming the destination, never with overwrite or append.
+  Stacks cannot verify that the file exists or that the handoff succeeded. No bulk chapter creation.
+- **Copy as Markdown.** Copy a selected blockquote and a linked book title and page number. Include the
+  attached short note only when checked. Escape Markdown metacharacters and quote every excerpt line.
+  The user opens Obsidian and pastes wherever they want; the copy is a snapshot, not a synchronized mark.
+  Offer selectable Markdown if clipboard access fails. Never report that the vault was updated.
+- **Return to the source.** Propose a loopback link `/read/by-hash/<blake3>?page=142&x=…&y=…` on the
+  configured daemon port. Use a PDF-space point from the first quad, not a screen position or a reusable
+  annotation row ID. Resolve the exact edition by hash even after moves; fall back to the cited page if
+  the mark is gone. Show a missing-book state rather than opening a replacement at the old path. Backlinks
+  require the local daemon and the same port, not just a synced vault.
+- **Protect reading progress.** A citation opens a temporary view. Suppress position and zoom saves on
+  scroll, page changes, timer, hide and exit until the reader chooses **Continue from here**. **Return to
+  page N** restores the saved position. Test both choices, closing without choosing, PDF moves and
+  replacements, deleted marks, encoded vault and file names, and separate open/create actions first.
+
 ## Implementation notes
 
 - **Duplicates by hash.** The schema makes `documents.hash` UNIQUE, so identical bytes found at multiple paths

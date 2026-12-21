@@ -1,0 +1,41 @@
+# Implementation plan · Catalog and chapter notes
+
+[Project home](Home.md) · [Release checks](Release-checks.md)
+
+**Status: planned, not implemented.** This is the next iteration after the original M1–M4 handoff. It does not reopen the deferred native shell (M5). Start from the existing Rust daemon, React SPA, PDF.js viewer and SQLite sidecar. Keep the application runnable at the end of every phase.
+
+**Outcome:** Find a book in Catalog, resume it, mark a passage, write about it in the right Obsidian chapter, and follow a citation back without changing normal reading progress.
+
+## Decisions and boundaries
+
+- **Catalog B** is the default list layout. B1 is a second presentation of the same result set. B2–B5 describe reader states, not different readers.
+- **Stacks owns reading state and marks.** Obsidian owns long-form writing. Save one vault and folder mapping per document, normally one Markdown file per chapter. B9–B11 supersede the single-note setup and destination in B6–B7. Retain the useful quote-copy interaction and B8’s temporary citation visit.
+- **No vault access is required to read.** The daemon stores mapping data, not the contents of the vault. Obsidian opens or creates a note only after a user action. No background export, synchronization, filesystem permissions, cloud-sync API, plugin or modifications to PDFs.
+- **Preserve identity.** The document’s BLAKE3 hash identifies an edition. A rename retains its data. Replacement bytes start independently. Neither a path nor a transient annotation ID is a durable citation.
+- **Proposed contracts, not existing APIs:** new schema, endpoint names, routing, chapter naming and responsive behavior below are implementation recommendations. Record changes to them in the repository decision log. An optional overview note and new-note templates are deferred; neither is required to use chapters.
+
+## Delivery order
+
+Check a phase only after its acceptance checks pass. Record a short evidence note next to the checkbox: revision, commands and results, relevant screenshots or measurements, and any unverified external behavior.
+
+- [ ] **P1 · Catalog shell and navigation.** Establish presentation and URL state before replacing the result views. [P1 work](Catalog-and-reader.md#p1-catalog-shell)
+- [ ] **P2 · Results, inspector and activity.** Ship B and B1 against the current API, including live changes. [P2 work](Catalog-and-reader.md#p2-results-and-inspector)
+- [ ] **P3 · Reader layout and position.** Ship B2, B4 and B5 page geometry, zoom and panel behavior. [P3 work](Catalog-and-reader.md#p3-reader-layout)
+- [ ] **P4 · Local annotation experience.** Ship B3–B5 selection, note editing and bookmarks. Prove this release works without Obsidian. [P4 work](Catalog-and-reader.md#p4-local-marks)
+- [ ] **P5 · Chapter model and persistence.** Prove chapter inference on fixtures before storing user-approved mappings. [P5 work](Chapter-notes.md#p5-chapter-mappings)
+- [ ] **P6 · Folder setup and Obsidian handoff.** Ship B9–B11. Do not expose copying of deep links before P7 can consume them. [P6 work](Chapter-notes.md#p6-folder-and-chapter-controls)
+- [ ] **P7 · Citation round trip.** Build the receiving route and temporary reader first, then enable Markdown copy. [P7 work](Citations.md#p7-citation-round-trip)
+- [ ] **P8 · Upgrade and release verification.** Run the cross-phase scenarios, document limitations and update user instructions. [P8 checks](Release-checks.md#p8-release-gate)
+
+P1–P4 can ship as a standalone design update. P5 requires the outline model from P3. P6 requires P5, and P7 reuses P3’s navigation and P4’s annotation anchors. Avoid partially enabled controls: introduce each action with its working behavior.
+
+## Working agreement for every phase
+
+1. Read the relevant design, the locked decisions in the root brief, and the current callers. Treat the design boards as interaction references; do not hard-code sample titles, counts or the artboard size.
+2. Start with a failing test of an observable behavior. Use Vitest for transforms and API contracts, Rust tests for persistence and HTTP behavior, and a reproducible Chromium scenario for visual changes. Verify the failure is the intended one. Write the smallest passing change, then refactor while green.
+3. Use the root `justfile`; add focused recipes there if needed, never a Makefile. Use `git` for version control. Keep changes scoped to the phase and preserve unrelated work. Commit by milestone when authorized.
+4. Verify affected callers, error cases and the actual screen. Update evidence and the decision log for material changes. No phase may rely on touching the configured books tree, a personal vault or the project documentation vault as test data.
+
+## First implementation slice
+
+Start P1 with a URL containing a nested subject, a search with `&`, `filter=unread`, `sort=title` and a selected document. Write the test that switches to grid and back without losing any of those values. Use that state to drive the new shell before changing how rows, covers or the reader render.
