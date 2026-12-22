@@ -117,10 +117,19 @@ export interface AiModel {
   supports_images: boolean;
 }
 
+export interface AiTextIndexStatus {
+  total: number;
+  indexed: number;
+  failed: number;
+  pending: number;
+  running: boolean;
+}
+
 export interface AiStatus {
   configured: boolean;
   default_model: string;
   models: AiModel[];
+  text_index: AiTextIndexStatus;
 }
 
 export interface AiSource {
@@ -130,6 +139,7 @@ export interface AiSource {
   author: string | null;
   chapter_title: string | null;
   page: number | null;
+  excerpt?: string | null;
 }
 
 export interface AiAttachmentView {

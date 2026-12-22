@@ -3,11 +3,13 @@ import {
   extractCitationNumbers,
   formatModelLabel,
   sourceHref,
+  sourceMatchSummary,
+  textIndexProgress,
   validateImageFile,
   visibleSources,
 } from "./ask";
 import { parseSseBuffer } from "./stream";
-import type { AiModel, AiSource } from "../types";
+import type { AiModel, AiSource, AiTextIndexStatus } from "../types";
 
 const sources: AiSource[] = [
   {
@@ -91,6 +93,34 @@ describe("Ask citations and sources", () => {
   it("shows cited sources when present and falls back to the first three", () => {
     expect(visibleSources("Use [2] for theory.", sources).map((s) => s.n)).toEqual([2]);
     expect(visibleSources("No explicit citation", sources).map((s) => s.n)).toEqual([1, 2, 3]);
+  });
+
+  it("describes catalog-only versus excerpt-backed matches", () => {
+    expect(sourceMatchSummary(sources)).toContain("catalog metadata and chapter titles");
+    expect(
+      sourceMatchSummary([
+        { ...sources[0], excerpt: "Backpropagation computes gradients." },
+      ]),
+    ).toContain("PDF excerpts");
+  });
+
+  it("formats full-text indexing progress and failure states", () => {
+    const base: AiTextIndexStatus = {
+      total: 10,
+      indexed: 0,
+      failed: 0,
+      pending: 10,
+      running: false,
+    };
+    expect(textIndexProgress({ ...base, indexed: 3, pending: 7, running: true })).toBe(
+      "Indexing PDF text: 3 of 10 books ready.",
+    );
+    expect(textIndexProgress({ ...base, indexed: 9, pending: 0, failed: 1 })).toBe(
+      "9 of 10 books indexed; 1 failed.",
+    );
+    expect(textIndexProgress({ ...base, indexed: 10, pending: 0 })).toBeNull();
+    expect(textIndexProgress({ ...base, total: 0, pending: 0 })).toBeNull();
+    expect(textIndexProgress(undefined)).toBeNull();
   });
 
   it("resolves model display names", () => {

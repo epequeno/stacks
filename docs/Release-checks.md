@@ -2,6 +2,30 @@
 
 [Implementation plan](Implementation-plan.md) · [Project home](Home.md)
 
+## M6 Phase B full-text retrieval verification (2026-12-22)
+
+- **Scope:** local `pdftotext` extraction, schema v5 FTS5 storage/retrieval, Ask source excerpts and
+  index-progress UI against a local mock OpenRouter SSE server; no live OpenRouter call.
+- **Tests:** backend 57 tests (28 library units, 5 AI integration, 12 API, 9 index, 3 text-index),
+  frontend 134 Vitest tests, desktop 8 tests; backend fmt/Clippy, frontend typecheck and production
+  build pass.
+- **Extraction/index:** 25-book/121MB temp fixture completed 25/25 indexed, 0 failed in ~3.0s from
+  service-ready on a fresh data dir (first status already had total 25/indexed 10; completion at
+  ~3002ms); SQLite database was 26.6MB plus 8.2MB WAL. Invalid-PDF test records `failed` with a
+  `pdftotext` error and does not stay pending. Stale-hash replacement and missing-document exclusion
+  are covered in `backend/tests/text_index.rs`.
+- **Retrieval:** query `Which book covers stochastic gradient descent for optimization?` returned
+  `Sra, Nowozin, Wright - Optimization for Machine Learning (2011)` with chapter `4.7 Online Gradient
+  Descent implies SGD`, page 49 excerpt (not its dense page-5 TOC), and source link opened reader at
+  page 49. Captured system prompt included catalog + `Matched page: 49` + `Excerpt:` and the
+  instruction treating PDF excerpts as quoted data; JSONL/detail persisted source excerpt.
+- **UI:** Chromium observed live index progress note `Indexing PDF text: 6 of 25 books ready.` →
+  `12 of 25` → `18 of 25` → note removed at 25/25; source panel header switched to “Matches combine
+  PDF excerpts with catalog metadata and chapter outlines.”; excerpt rendered in source card; 375px
+  layout had no horizontal overflow and kept inline source links.
+- **Not observed:** live paid OpenRouter completion; OCR/image-only PDFs; semantic/embedding
+  retrieval; failed-extraction retry on rescan (retries on restart unless explicitly enqueued).
+
 ## M7 Reading shelf and tight page verification (2026-12-22)
 
 - **Backend:** schema v4 fresh/migration tests, shelf toggle/filter/detail API tests, 404 behavior

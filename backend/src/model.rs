@@ -255,6 +255,22 @@ pub fn validate_book_folder_mapping(
     Ok(())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextIndexState {
+    pub status: String,
+    pub pages: i64,
+    pub chars: i64,
+    pub indexed_ms: i64,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextPageMatch {
+    pub doc_id: i64,
+    pub page: i64,
+    pub text: String,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct DirCount {
     pub path: String,

@@ -70,7 +70,9 @@ impl IntoResponse for AiApiError {
 }
 
 async fn ai_status(State(state): State<AppState>) -> Json<crate::ai::AiStatus> {
-    Json(state.ai.status())
+    let mut status = state.ai.status();
+    status.text_index = state.text_index.stats();
+    Json(status)
 }
 
 async fn list_conversations(

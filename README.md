@@ -120,7 +120,7 @@ given a running daemon and `BOOK_READER_URL` pointing at a reader route.
   **Continue from here**. A known missing or replaced edition shows a missing-edition state rather
   than opening a different file at the old path.
 
-## Ask (OpenRouter prototype)
+## Ask (OpenRouter)
 
 Ask is available at `/ask` in the navigation. It is off unless the daemon is started with an
 OpenRouter key:
@@ -135,30 +135,37 @@ conversation files. `BOOK_READER_OPENROUTER_BASE_URL` overrides the default
 `https://openrouter.ai/api/v1` endpoint (used for local testing). With no key, `/ask` shows setup
 instructions and saved conversations remain readable.
 
-Phase A is curated and vision-first:
+Ask is curated and vision-first:
 
 - Claude Sonnet 4.5, Gemini 3.5 Flash and GPT-4.1 are offered; all accept image attachments.
 - Type a question or attach/paste screenshots. The composer uses Enter to send, Shift+Enter for a
   newline, and shows Stop while a response streams.
 - Answers render Markdown and LaTeX with KaTeX. Citation links point to the book and chapter/page;
-  the source margin links directly into the reader at that PDF page.
-- Context is currently catalog metadata and chapter titles/outlines only; PDF body text is not
-  searched yet. Outlines are extracted lazily with `pdftohtml` and cached under
+  the source margin shows the matched PDF excerpt and links directly into the reader at that page.
+- Context combines catalog metadata, chapter outlines and short excerpts from locally extracted PDF
+  text. When an OpenRouter key is configured, the daemon extracts PDF pages with `pdftotext` into
+  SQLite FTS5 in the background (two workers; up to 2,000 pages, 50,000 characters per page and
+  3,000,000 characters per document). Ask shows progress such as `Indexing PDF text: 6 of 25
+  books ready.` and prefers prose passages over dense table-of-contents or bibliography pages when
+  selecting an excerpt. Outlines are extracted lazily with `pdftohtml` and cached under
   `cache/outlines/<hash>.json`.
 - Conversations are append-only JSONL files under `data/ai/conversations/<id>.jsonl`; uploaded
   images are stored under `data/ai/attachments/<id>/`. They stay local until deleted, and deleting a
   chat removes its attachment folder. Retrying a failed reply appends a new assistant entry; the
   detail view hides superseded consecutive assistant replies while preserving the JSONL history.
+  Source excerpts are persisted with the assistant message so older conversations still load.
 
 ## Data and upgrades
 
-SQLite schema version is 4. Version 1/2/3 databases migrate automatically on startup, preserving
+SQLite schema version is 5. Version 1/2/3/4 databases migrate automatically on startup, preserving
 document identities, events, saved reading state, annotation text/colors/quads/anchors and
-bookmarks; version 4 adds shelf membership. A future/unsupported schema version fails startup
-without resetting or replacing the database. Back up the data folder before major upgrades.
+bookmarks; version 4 adds shelf membership and version 5 adds local PDF text-index tables
+(`doc_text_index` plus the `doc_pages_fts` FTS5 table). A future/unsupported schema version fails
+startup without resetting or replacing the database. Back up the data folder before major upgrades.
 
-Thumbnails are regenerable cache files. Reading state, book folders, chapter mappings, annotations
-and Reading now shelf membership live in the SQLite database and are never written into PDFs. There is no cloud sync,
+Thumbnails are regenerable cache files. Reading state, book folders, chapter mappings, annotations,
+Reading now shelf membership and extracted PDF text live in the SQLite database and are never
+written into PDFs. There is no cloud sync,
 no cloud-sync API use and no remote asset loading; fonts, PDF.js worker assets and covers are served
 by the loopback daemon.
 
@@ -172,14 +179,17 @@ by the loopback daemon.
   There is no multi-user mode or cross-device/sync service.
 - Reading now is a single starred shelf; manual drag ordering is not implemented. The existing
   sort options apply, and the sidebar link defaults it to Recently read.
-- No full-text PDF search. Catalog search covers titles, authors and paths. Ask Phase A uses only
-  catalog metadata and chapter/outline titles, so content-specific questions can be under-informed;
-  local PDF text extraction, OCR and FTS retrieval are deferred to Phase B.
-- Ask requires network access to OpenRouter; messages, attached screenshots and matching catalog and
-  outline context are sent to the selected OpenRouter model. The model list is a static curated
-  three-model set; update it in `backend/src/ai.rs` when model availability changes. An attached
-  image is capped at 10 MB and four images per message. Very large libraries may pause on the first
-  question while missing outlines are extracted and cached.
+- Catalog search still covers titles, authors and paths. Ask uses local keyword/BM25 retrieval over
+  extracted PDF text; there is no OCR for image-only PDFs and no embedding or semantic retrieval.
+  Indexed text is capped per document (2,000 pages, 50,000 chars per page, 3,000,000 chars total),
+  failed extractions are counted in `/api/ai/status`, and text indexing runs in the background only
+  when an OpenRouter key is configured. Large libraries can take time to finish indexing, and Ask
+  answers use the excerpts indexed so far.
+- Ask requires network access to OpenRouter; messages, attached screenshots and matching catalog,
+  outline and PDF excerpt context are sent to the selected OpenRouter model. The model list is a
+  static curated three-model set; update it in `backend/src/ai.rs` when model availability changes.
+  An attached image is capped at 10 MB and four images per message. Very large libraries may pause
+  on the first question while missing outlines are extracted and cached.
 - Obsidian support is limited to folder-link metadata, chapter mapping and `obsidian://` open/new
   URI handoff plus Markdown copy. Stacks cannot confirm whether Obsidian opened or created a file,
   cannot read or sync long-form notes, and does not overwrite or append files. If no URI handler is

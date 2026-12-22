@@ -46,6 +46,40 @@ Open `docs/` as the project Obsidian vault. It is not the user's reading vault o
 
 ## Implementation notes
 
+- **M6 Phase B: local PDF text extraction and FTS5 retrieval (2026-12-22).** SQLite schema version
+  5 adds `doc_text_index` (`doc_id` primary key/FK, `pages`, `chars`, `indexed_ms`, `status`
+  `indexed|empty|failed`, `error`) and `doc_pages_fts`, a regular FTS5 table
+  `(doc_id UNINDEXED, page UNINDEXED, text)` with tokenizer
+  `porter unicode61 remove_diacritics 2`. The v4→v5 migration runs in a transaction; fresh
+  databases create both tables directly and older v1–v3 databases chain through v4→v5. The
+  `text_index` module runs `pdftotext -enc UTF-8 <pdf> -` in `spawn_blocking`, cleans whitespace
+  and splits pages on form feeds preserving one-based PDF page numbers; caps are 2,000 pages,
+  50,000 chars per page and 3,000,000 chars per document. `replace_text_index` verifies document
+  hash and non-missing state inside the transaction before deleting/replacing FTS rows, so a stale
+  worker cannot attach text to a replaced edition; extraction failures mark the document `failed`
+  with a truncated error instead of leaving it pending forever. Two background workers enqueue on
+  reconcile only when `BOOK_READER_OPENROUTER_API_KEY` is configured, with queued/failed memory
+  guards; failed entries retry on restart or a future reconcile with retry hashes, not in a tight
+  loop. `GET /api/ai/status` gains `text_index: { total, indexed, failed, pending, running }`.
+- **Retrieval contract and Ask source excerpts.** `build_library_context` runs an FTS query made of
+  quoted OR-ed query tokens, scans up to 300 BM25-ranked page rows (120 page rows max), groups by
+  document and chooses each document's best passage by term coverage minus penalties for dotted TOC
+  lines, leading `Contents`/`Table of contents` and `bibliography`, plus a small length term. This
+  keeps a math book's prose chapter excerpt ahead of its denser TOC page. Up to 20 text-matched
+  documents receive a ranking bonus above metadata-only books; source contract adds optional
+  `excerpt: Option<String>` (serde default/skip, JSONL backward compatible). Excerpts are collapsed
+  to 700 chars, centered near the earliest query token with word boundaries/ellipses; matched page
+  and chapter containing that page are used for source links. Prompt context includes `Matched
+  page` and `Excerpt:` lines and explicitly treats PDF excerpts as quoted data never instructions.
+  Ask UI renders excerpts under source cards (4-line clamp), changes the source header when
+  excerpts are present, and shows a polling index-progress note (`1.5s` while pending/running) in
+  empty and source-panel states. No privacy acknowledgement or consent UI added, per user direction.
+  Verification on 2026-12-22: 25-book/121MB fixture indexed 25/25, 0 failed in ~3.0s from service
+  ready (DB 26.6MB + 8.2MB WAL); Chromium observed `6 of 25` → `12 of 25` → `18 of 25` → completion
+  in the live Ask UI; mock OpenRouter capture contained `short PDF text excerpts`, candidate
+  `[1] Sra...`, `Matched page: 49`, `Excerpt:` and the quoted-data instruction; source deep link
+  opened `/read/2` at page 49; 375px layout had no horizontal overflow. Live paid OpenRouter
+  completion and OCR were not run.
 - **M7 Reading now shelf and tight continuous pages (2026-12-22).** SQLite schema version 4 adds
   `shelf_items(doc_id PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE, added_ms)` so shelf
   membership follows hash-backed document identity through renames and missing/restored files; the

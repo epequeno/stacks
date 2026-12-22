@@ -9,6 +9,7 @@ use book_reader::api::build_router;
 use book_reader::config::Config;
 use book_reader::db::Db;
 use book_reader::state::{AppState, run_reconcile};
+use book_reader::text_index::TextIndexer;
 use book_reader::thumbs::ThumbManager;
 use book_reader::watch::start_watcher;
 use tokio::net::TcpListener;
@@ -48,6 +49,7 @@ async fn main() {
     }));
     let (tx, _) = broadcast::channel(512);
     let thumbs = ThumbManager::start(db.clone(), config.thumbs_dir(), tx.clone(), 4);
+    let text_index = TextIndexer::start(db.clone(), 2);
     let port = config.port;
     let books_dir = config.books_dir.clone();
     let frontend_dist = config.frontend_dist.clone();
@@ -58,6 +60,7 @@ async fn main() {
         tx,
         indexing: Arc::new(AtomicBool::new(false)),
         thumbs,
+        text_index,
         ai,
     };
 

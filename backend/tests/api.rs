@@ -11,6 +11,7 @@ use book_reader::api::build_router;
 use book_reader::config::Config;
 use book_reader::db::Db;
 use book_reader::state::AppState;
+use book_reader::text_index::TextIndexer;
 use book_reader::thumbs::ThumbManager;
 use http_body_util::BodyExt;
 use tower::ServiceExt;
@@ -38,12 +39,14 @@ async fn setup() -> TestEnv {
         openrouter_base_url: "http://127.0.0.1:1".into(),
     };
     let ai = AiService::new(&config);
+    let text_index = TextIndexer::start(db.clone(), 1);
     let state = AppState {
         config: Arc::new(config),
         db,
         tx,
         indexing: Arc::new(AtomicBool::new(false)),
         thumbs,
+        text_index,
         ai,
     };
     let app = build_router(state.clone());

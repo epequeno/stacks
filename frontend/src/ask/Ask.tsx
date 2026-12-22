@@ -21,12 +21,15 @@ import type {
   AiMessage,
   AiSource,
   AiStatus,
+  AiTextIndexStatus,
   DirCount,
   Health,
 } from "../types";
 import {
   formatModelLabel,
   sourceHref,
+  sourceMatchSummary,
+  textIndexProgress,
   validateImageFile,
   visibleSources,
 } from "./ask";
@@ -104,9 +107,11 @@ function SourceCover({ docId, title }: { docId: number; title: string }) {
 function SourcesPanel({
   sources,
   inline = false,
+  textIndex,
 }: {
   sources: AiSource[];
   inline?: boolean;
+  textIndex?: AiTextIndexStatus;
 }) {
   if (inline) {
     return (
@@ -131,11 +136,17 @@ function SourcesPanel({
       </div>
     );
   }
+  const progress = textIndexProgress(textIndex);
   return (
     <aside className="ask-sources-panel" aria-label="Books in this answer">
       <div className="ask-sources-head">
         <h2>In your library</h2>
-        <p>Matches come from the catalog and chapter titles, not a search of the PDF text.</p>
+        <p>{sourceMatchSummary(sources)}</p>
+        {progress && (
+          <p className="ask-index-note" role="status">
+            {progress}
+          </p>
+        )}
       </div>
       <div className="ask-source-list">
         {sources.map((source) => (
@@ -156,6 +167,9 @@ function SourcesPanel({
             </div>
             {source.chapter_title && (
               <div className="ask-source-chapter">{source.chapter_title}</div>
+            )}
+            {source.excerpt && (
+              <blockquote className="ask-source-excerpt">{source.excerpt}</blockquote>
             )}
             <Link to={sourceHref(source)} className="ask-source-open">
               {source.page != null ? `Open PDF at page ${source.page}` : "Open PDF"}
@@ -266,6 +280,22 @@ export function Ask({
     setStatusLoading(true);
     void refreshPageData().finally(() => setStatusLoading(false));
   }, [refreshPageData]);
+
+  useEffect(() => {
+    if (!status?.configured || !status.text_index) return;
+    if (status.text_index.pending === 0 && !status.text_index.running) return;
+    const timer = window.setInterval(() => {
+      api
+        .aiStatus()
+        .then((next) => setStatus(next))
+        .catch(() => {});
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [
+    status?.configured,
+    status?.text_index?.pending,
+    status?.text_index?.running,
+  ]);
 
   useEffect(() => {
     const wanted = conversationId ?? null;
@@ -1042,6 +1072,14 @@ export function Ask({
                     </p>
                     {configured ? (
                       <>
+                        {(() => {
+                          const progress = textIndexProgress(status.text_index);
+                          return progress ? (
+                            <p className="ask-index-note" role="status">
+                              {progress}
+                            </p>
+                          ) : null;
+                        })()}
                         {composer("Ask a question…")}
                         <div className="ask-suggestions" aria-label="Suggested questions">
                           {SUGGESTIONS.map((question) => (
@@ -1192,7 +1230,12 @@ export function Ask({
                       />
                     )}
                   </section>
-                  {showSources && <SourcesPanel sources={sidebarSources} />}
+                  {showSources && (
+                    <SourcesPanel
+                      sources={sidebarSources}
+                      textIndex={configured ? status.text_index : undefined}
+                    />
+                  )}
                 </div>
               )}
             </>

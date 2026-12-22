@@ -6,5 +6,6 @@ pub mod db;
 pub mod index;
 pub mod model;
 pub mod state;
+pub mod text_index;
 pub mod thumbs;
 pub mod watch;

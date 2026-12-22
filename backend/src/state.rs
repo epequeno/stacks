@@ -11,6 +11,7 @@ use crate::config::Config;
 use crate::db::{Db, display_title};
 use crate::index::{ReconcileOutcome, reconcile};
 use crate::model::{DocumentSummary, ReadingState};
+use crate::text_index::TextIndexer;
 use crate::thumbs::ThumbManager;
 
 #[derive(Clone, Debug)]
@@ -26,6 +27,7 @@ pub struct AppState {
     pub tx: broadcast::Sender<SseMessage>,
     pub indexing: Arc<AtomicBool>,
     pub thumbs: ThumbManager,
+    pub text_index: TextIndexer,
     pub ai: AiService,
 }
 
@@ -159,12 +161,15 @@ pub async fn run_reconcile(
                 continue;
             }
             let retry = retry_hashes.contains(&doc.hash);
-            state.thumbs.enqueue_if_needed(
-                doc.id,
-                &doc.hash,
-                state.config.books_dir.join(&doc.path),
-                retry,
-            );
+            let abs_path = state.config.books_dir.join(&doc.path);
+            state
+                .thumbs
+                .enqueue_if_needed(doc.id, &doc.hash, abs_path.clone(), retry);
+            if state.ai.configured() {
+                state
+                    .text_index
+                    .enqueue_if_needed(doc.id, &doc.hash, abs_path, retry);
+            }
         }
     }
 
@@ -196,12 +201,14 @@ mod tests {
         let (tx, mut rx) = broadcast::channel(16);
         let thumbs =
             ThumbManager::start(db.clone(), config.cache_dir.join("thumbs"), tx.clone(), 1);
+        let text_index = TextIndexer::start(db.clone(), 1);
         let state = AppState {
             config,
             db,
             tx,
             indexing: Arc::new(AtomicBool::new(false)),
             thumbs,
+            text_index,
             ai,
         };
         let error = run_reconcile(&state, HashSet::new()).await.unwrap_err();

@@ -33,10 +33,14 @@ in `DECISIONS.md` as you make them.
 - Backend: Rust, single crate, HTTP daemon bound to `127.0.0.1`, owns SQLite (WAL, bundled `rusqlite`),
   filesystem watcher, hashing, thumbnails, and serves the built SPA.
 - Frontend: React + TypeScript + Vite SPA, no SSR framework, no heavy UI kit.
-- Ask (M6 Phase A): dedicated `/ask` page; daemon proxies OpenRouter using
+- Ask (M6 Phase B): dedicated `/ask` page; daemon proxies OpenRouter using
   `BOOK_READER_OPENROUTER_API_KEY` only, streams SSE, stores append-only JSONL conversations under
-  `data_dir/ai/conversations`, images under `data_dir/ai/attachments`, and uses catalog plus cached
-  PDF outline metadata. No full-text retrieval yet; keep the source contract extensible for Phase B.
+  `data_dir/ai/conversations`, images under `data_dir/ai/attachments`, and retrieves context from
+  catalog metadata, cached PDF outline metadata and local `pdftotext` page text indexed in SQLite
+  FTS5 (`doc_text_index` / `doc_pages_fts`). Extract in background only when the key is configured;
+  guard writes by current document hash and missing state; keep excerpts capped, citation sources
+  page-deep-linkable, source excerpts optional/backward compatible in JSONL, and prompt text treated
+  as quoted data. No OCR or embedding retrieval yet.
 - Desktop: Tauri 2 crate in `desktop/` loading the daemon URL in system WebKitGTK. The binary does not
   bundle or spawn the daemon; `desktop/run.sh` (used by `just desktop-run`) starts/stops a loopback
   daemon when needed. `BOOK_READER_URL` takes precedence over `BOOK_READER_PORT` (default 7766).
@@ -73,6 +77,7 @@ desktop/           Tauri 2 native shell crate (Linux WebKitGTK)
 - Desktop unit tests cover backend URL/port resolution. The WebKitGTK smoke checks module worker loading,
   non-blank PDF.js canvas rendering, text layer and zoom redraw against a running fixture daemon; it is not a
   substitute for reviewing the actual window when changing shell chrome or navigation.
-- Ask tests cover helper parsing, streaming SSE frames, citations, attachment validation and backend
-  AI JSONL/stream/retry/error behavior with a mock OpenRouter server. Do not put API keys in tests,
-  logs, conversations or committed files.
+- Ask tests cover helper parsing, streaming SSE frames, citations, attachment validation, PDF text
+  splitting/extraction, FTS5 storage/retrieval, excerpt ranking and backend AI JSONL/stream/retry/error
+  behavior with a mock OpenRouter server. Use generated minimal PDFs in temp fixtures, not personal
+  library files. Do not put API keys in tests, logs, conversations or committed files.

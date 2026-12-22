@@ -8,8 +8,9 @@ use serde_json::Value;
 use crate::model::{
     ActivityEvent, Annotation, AnnotationCounts, AnnotationPatch, BookFolderMapping, ChapterNote,
     DirCount, DocRecord, DocumentDetail, DocumentSummary, EventRow, IgnoredFile, LibraryQuery,
-    ReadingState,
+    ReadingState, TextIndexState, TextPageMatch,
 };
+use crate::text_index::TextIndexStats;
 
 pub type Result<T, E = rusqlite::Error> = std::result::Result<T, E>;
 
@@ -83,6 +84,20 @@ CREATE TABLE IF NOT EXISTS chapter_notes (
 CREATE TABLE IF NOT EXISTS shelf_items (
   doc_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
   added_ms INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS doc_text_index (
+  doc_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+  pages INTEGER NOT NULL,
+  chars INTEGER NOT NULL,
+  indexed_ms INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  error TEXT
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS doc_pages_fts USING fts5(
+  doc_id UNINDEXED,
+  page UNINDEXED,
+  text,
+  tokenize = "porter unicode61 remove_diacritics 2"
 );
 "#;
 
@@ -224,6 +239,30 @@ fn migrate_v3_to_v4(conn: &mut Connection) -> Result<()> {
     Ok(())
 }
 
+const TEXT_INDEX_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS doc_text_index (
+  doc_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+  pages INTEGER NOT NULL,
+  chars INTEGER NOT NULL,
+  indexed_ms INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  error TEXT
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS doc_pages_fts USING fts5(
+  doc_id UNINDEXED,
+  page UNINDEXED,
+  text,
+  tokenize = "porter unicode61 remove_diacritics 2"
+);
+"#;
+
+fn migrate_v4_to_v5(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(TEXT_INDEX_SCHEMA)?;
+    tx.commit()?;
+    Ok(())
+}
+
 fn row_to_doc(row: &rusqlite::Row<'_>) -> rusqlite::Result<DocRecord> {
     Ok(DocRecord {
         id: row.get(0)?,
@@ -264,7 +303,7 @@ impl Db {
         match version {
             0 => {
                 conn.execute_batch(SCHEMA)?;
-                conn.pragma_update(None, "user_version", 4)?;
+                conn.pragma_update(None, "user_version", 5)?;
             }
             1 => {
                 migrate_v1_to_v2(&mut conn)?;
@@ -273,18 +312,28 @@ impl Db {
                 conn.pragma_update(None, "user_version", 3)?;
                 migrate_v3_to_v4(&mut conn)?;
                 conn.pragma_update(None, "user_version", 4)?;
+                migrate_v4_to_v5(&mut conn)?;
+                conn.pragma_update(None, "user_version", 5)?;
             }
             2 => {
                 migrate_v2_to_v3(&mut conn)?;
                 conn.pragma_update(None, "user_version", 3)?;
                 migrate_v3_to_v4(&mut conn)?;
                 conn.pragma_update(None, "user_version", 4)?;
+                migrate_v4_to_v5(&mut conn)?;
+                conn.pragma_update(None, "user_version", 5)?;
             }
             3 => {
                 migrate_v3_to_v4(&mut conn)?;
                 conn.pragma_update(None, "user_version", 4)?;
+                migrate_v4_to_v5(&mut conn)?;
+                conn.pragma_update(None, "user_version", 5)?;
             }
-            4 => {}
+            4 => {
+                migrate_v4_to_v5(&mut conn)?;
+                conn.pragma_update(None, "user_version", 5)?;
+            }
+            5 => {}
             _ => return Err(rusqlite::Error::InvalidQuery),
         }
         Ok(Self {
@@ -898,6 +947,193 @@ impl Db {
             .collect())
     }
 
+    pub fn text_index_state(&self, doc_id: i64) -> Result<Option<TextIndexState>> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT status, pages, chars, indexed_ms, error FROM doc_text_index WHERE doc_id = ?1",
+            params![doc_id],
+            |row| {
+                Ok(TextIndexState {
+                    status: row.get(0)?,
+                    pages: row.get(1)?,
+                    chars: row.get(2)?,
+                    indexed_ms: row.get(3)?,
+                    error: row.get(4)?,
+                })
+            },
+        )
+        .optional()
+    }
+
+    pub fn text_index_stats(&self) -> Result<TextIndexStats> {
+        let conn = self.conn.lock().unwrap();
+        let total: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM documents WHERE missing_ms IS NULL",
+            [],
+            |row| row.get(0),
+        )?;
+        let indexed: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM doc_text_index t JOIN documents d ON d.id = t.doc_id
+             WHERE d.missing_ms IS NULL AND t.status IN ('indexed', 'empty')",
+            [],
+            |row| row.get(0),
+        )?;
+        let failed: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM doc_text_index t JOIN documents d ON d.id = t.doc_id
+             WHERE d.missing_ms IS NULL AND t.status = 'failed'",
+            [],
+            |row| row.get(0),
+        )?;
+        let indexed = indexed.max(0) as usize;
+        let failed = failed.max(0) as usize;
+        let total = total.max(0) as usize;
+        Ok(TextIndexStats {
+            total,
+            indexed,
+            failed,
+            pending: total.saturating_sub(indexed + failed),
+            running: false,
+        })
+    }
+
+    fn document_current_for_text(&self, doc_id: i64, hash: &str) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        Self::document_current_for_text_conn(&conn, doc_id, hash)
+    }
+
+    fn document_current_for_text_conn(conn: &Connection, doc_id: i64, hash: &str) -> Result<bool> {
+        let row: Option<(String, Option<i64>)> = conn
+            .query_row(
+                "SELECT hash, missing_ms FROM documents WHERE id = ?1",
+                params![doc_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        Ok(matches!(row, Some((current_hash, None)) if current_hash == hash))
+    }
+
+    pub fn replace_text_index(
+        &self,
+        doc_id: i64,
+        hash: &str,
+        pages: &[crate::text_index::ExtractedPage],
+        indexed_ms: i64,
+    ) -> Result<bool> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        if !Self::document_current_for_text_conn(&tx, doc_id, hash)? {
+            return Ok(false);
+        }
+        tx.execute(
+            "DELETE FROM doc_pages_fts WHERE doc_id = ?1",
+            params![doc_id],
+        )?;
+        let chars: i64 = pages
+            .iter()
+            .map(|page| page.text.chars().count() as i64)
+            .sum();
+        {
+            let mut insert =
+                tx.prepare("INSERT INTO doc_pages_fts (doc_id, page, text) VALUES (?1, ?2, ?3)")?;
+            for page in pages {
+                insert.execute(params![doc_id, page.page, page.text])?;
+            }
+        }
+        let status = if pages.is_empty() { "empty" } else { "indexed" };
+        tx.execute(
+            "INSERT INTO doc_text_index (doc_id, pages, chars, indexed_ms, status, error)
+             VALUES (?1, ?2, ?3, ?4, ?5, NULL)
+             ON CONFLICT(doc_id) DO UPDATE SET
+               pages = excluded.pages,
+               chars = excluded.chars,
+               indexed_ms = excluded.indexed_ms,
+               status = excluded.status,
+               error = NULL",
+            params![doc_id, pages.len() as i64, chars, indexed_ms, status],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub fn mark_text_index_failed(
+        &self,
+        doc_id: i64,
+        hash: &str,
+        error: &str,
+        indexed_ms: i64,
+    ) -> Result<bool> {
+        if !self.document_current_for_text(doc_id, hash)? {
+            return Ok(false);
+        }
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        if !Self::document_current_for_text_conn(&tx, doc_id, hash)? {
+            return Ok(false);
+        }
+        tx.execute(
+            "DELETE FROM doc_pages_fts WHERE doc_id = ?1",
+            params![doc_id],
+        )?;
+        let error: String = error.chars().take(500).collect();
+        tx.execute(
+            "INSERT INTO doc_text_index (doc_id, pages, chars, indexed_ms, status, error)
+             VALUES (?1, 0, 0, ?2, 'failed', ?3)
+             ON CONFLICT(doc_id) DO UPDATE SET
+               pages = 0,
+               chars = 0,
+               indexed_ms = excluded.indexed_ms,
+               status = 'failed',
+               error = excluded.error",
+            params![doc_id, indexed_ms, error],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub fn search_text_pages(
+        &self,
+        fts_query: &str,
+        limit: usize,
+        scan_limit: usize,
+    ) -> Result<Vec<TextPageMatch>> {
+        if fts_query.trim().is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT doc_pages_fts.rowid, doc_pages_fts.doc_id, doc_pages_fts.page
+             FROM doc_pages_fts
+             JOIN documents d ON d.id = doc_pages_fts.doc_id
+             WHERE doc_pages_fts MATCH ?1 AND d.missing_ms IS NULL
+             ORDER BY bm25(doc_pages_fts) ASC
+             LIMIT ?2",
+        )?;
+        let rows = stmt
+            .query_map(params![fts_query, scan_limit as i64], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+        let mut text_stmt = conn.prepare("SELECT text FROM doc_pages_fts WHERE rowid = ?1")?;
+        let mut matches = Vec::new();
+        for (rowid, doc_id, page) in rows {
+            if matches.len() >= limit {
+                break;
+            }
+            let text: Option<String> = text_stmt
+                .query_row(params![rowid], |row| row.get(0))
+                .optional()?;
+            if let Some(text) = text {
+                matches.push(TextPageMatch { doc_id, page, text });
+            }
+        }
+        Ok(matches)
+    }
+
     pub fn set_shelved(&self, doc_id: i64, shelved: bool, added_ms: i64) -> Result<Option<bool>> {
         let conn = self.conn.lock().unwrap();
         let exists: Option<i64> = conn
@@ -1342,7 +1578,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
         drop(conn);
         let reopened = Db::open(&path).unwrap();
         assert!(reopened.annotation(10).unwrap().is_some());
@@ -1446,7 +1682,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
     }
 
     #[test]
@@ -1460,7 +1696,7 @@ mod tests {
                  INSERT INTO documents (id, hash, path) VALUES (1, 'keep', 'keep.pdf');",
             )
             .unwrap();
-            conn.pragma_update(None, "user_version", 5).unwrap();
+            conn.pragma_update(None, "user_version", 6).unwrap();
         }
 
         assert!(Db::open(&path).is_err());
@@ -1469,7 +1705,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
         let kept: (String, String) = conn
             .query_row("SELECT hash, path FROM documents WHERE id = 1", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
@@ -1478,7 +1714,7 @@ mod tests {
         assert_eq!(kept, ("keep".into(), "keep.pdf".into()));
         let book_tables: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('book_folders', 'chapter_notes', 'shelf_items')",
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('book_folders', 'chapter_notes', 'shelf_items', 'doc_text_index', 'doc_pages_fts')",
                 [],
                 |r| r.get(0),
             )
@@ -1547,7 +1783,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
         drop(conn);
         let reopened = Db::open(&path).unwrap();
         assert_eq!(

@@ -1,4 +1,4 @@
-import type { AiModel, AiSource } from "../types";
+import type { AiModel, AiSource, AiTextIndexStatus } from "../types";
 
 export const MAX_ASK_IMAGES = 4;
 export const MAX_ASK_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -26,6 +26,23 @@ export function visibleSources(text: string, sources: AiSource[]): AiSource[] {
   const cited = new Set(extractCitationNumbers(text));
   if (cited.size === 0) return sources.slice(0, 3);
   return sources.filter((source) => cited.has(source.n));
+}
+
+export function sourceMatchSummary(sources: AiSource[]): string {
+  return sources.some((source) => (source.excerpt ?? "").trim().length > 0)
+    ? "Matches combine PDF excerpts with catalog metadata and chapter outlines."
+    : "Matches come from catalog metadata and chapter titles.";
+}
+
+export function textIndexProgress(status: AiTextIndexStatus | null | undefined): string | null {
+  if (!status || status.total === 0) return null;
+  if (status.pending > 0 || status.running) {
+    return `Indexing PDF text: ${status.indexed} of ${status.total} books ready.`;
+  }
+  if (status.failed > 0) {
+    return `${status.indexed} of ${status.total} books indexed; ${status.failed} failed.`;
+  }
+  return null;
 }
 
 export function formatModelLabel(models: AiModel[], modelId: string): string {
