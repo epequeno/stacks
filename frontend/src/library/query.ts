@@ -16,7 +16,7 @@ export const DEFAULT_LIBRARY_QUERY: LibraryQuery = {
   dir: "",
   filter: "all",
   sort: "recent_modified",
-  view: "list",
+  view: "grid",
   selected: null,
 };
 
@@ -92,7 +92,7 @@ export function updateLibrarySearch(
     setOrDelete(next, "sort", patch.sort === "recent_modified" ? null : patch.sort);
   }
   if (patch.view !== undefined) {
-    setOrDelete(next, "view", patch.view === "list" ? null : patch.view);
+    setOrDelete(next, "view", patch.view === "grid" ? null : patch.view);
   }
   if (patch.selected !== undefined) {
     const id = patch.selected;

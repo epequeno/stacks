@@ -8,7 +8,7 @@ import {
 } from "./query";
 
 describe("parseLibraryQuery", () => {
-  it("uses list, recently modified, all books defaults", () => {
+  it("uses grid, recently modified, all books defaults", () => {
     expect(parseLibraryQuery(new URLSearchParams())).toEqual(DEFAULT_LIBRARY_QUERY);
   });
 
@@ -64,7 +64,7 @@ describe("updateLibrarySearch", () => {
 
   it("keeps filters, selection and unrelated keys when switching view", () => {
     const next = new URLSearchParams(updateLibrarySearch(base, { view: "list" }));
-    expect(next.get("view")).toBeNull();
+    expect(next.get("view")).toBe("list");
     expect(next.get("q")).toBe("queue");
     expect(next.get("dir")).toBe("algorithms");
     expect(next.get("filter")).toBe("unread");
@@ -73,10 +73,11 @@ describe("updateLibrarySearch", () => {
     expect(next.get("tab")).toBe("notes");
   });
 
-  it("restores explicit grid and strips default values without mutating input", () => {
+  it("omits default grid and keeps explicit list without mutating input", () => {
     expect(updateLibrarySearch(base, { filter: "all", sort: "recent_modified", view: "grid" })).toBe(
-      "q=queue&dir=algorithms&selected=7&view=grid&tab=notes",
+      "q=queue&dir=algorithms&selected=7&tab=notes",
     );
+    expect(updateLibrarySearch(new URLSearchParams(), { view: "list" })).toBe("view=list");
     expect(base.get("filter")).toBe("unread");
     expect(updateLibrarySearch(base, { q: "" })).not.toContain("q=");
   });
@@ -138,7 +139,7 @@ describe("libraryHref", () => {
         dir: null,
         filter: "all",
         sort: "recent_modified",
-        view: "list",
+        view: "grid",
         selected: null,
       }),
     ).toBe("/");

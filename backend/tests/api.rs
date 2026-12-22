@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,7 +11,7 @@ use book_reader::ai::AiService;
 use book_reader::api::build_router;
 use book_reader::config::Config;
 use book_reader::db::Db;
-use book_reader::state::AppState;
+use book_reader::state::{AppState, run_reconcile};
 use book_reader::text_index::TextIndexer;
 use book_reader::thumbs::ThumbManager;
 use http_body_util::BodyExt;
@@ -80,6 +81,39 @@ fn json_body(method: &str, uri: &str, value: serde_json::Value) -> Request<Body>
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(value.to_string()))
         .unwrap()
+}
+
+#[tokio::test]
+async fn health_reports_last_indexed_time_after_reconcile() {
+    let env = setup().await;
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri("/api/health")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let before: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(before["last_indexed_ms"].is_null());
+
+    let outcome = run_reconcile(&env.state, HashSet::new()).await.unwrap();
+    assert!(outcome.is_some());
+
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri("/api/health")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let after: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let last_indexed = after["last_indexed_ms"].as_i64().unwrap();
+    assert!(last_indexed > 0);
+    assert_eq!(env.state.db.last_indexed_ms().unwrap(), Some(last_indexed));
 }
 
 #[tokio::test]

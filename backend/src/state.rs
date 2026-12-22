@@ -135,6 +135,9 @@ pub async fn run_reconcile(
             return Err(e);
         }
     };
+    if let Err(error) = state.db.set_last_indexed_ms(now_ms()) {
+        tracing::warn!("failed to record last indexed time: {error}");
+    }
 
     let mut affected: BTreeSet<i64> = BTreeSet::new();
     for ev in &outcome.events {

@@ -105,6 +105,7 @@ export interface Health {
   port: number;
   counts: { documents: number; indexed: number; missing: number; shelf: number };
   indexing: boolean;
+  last_indexed_ms: number | null;
 }
 
 export type LibrarySort = "recent_modified" | "recent_read" | "title" | "added";

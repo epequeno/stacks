@@ -2,6 +2,21 @@
 
 Deviations and choices not locked by `PLAN.md`. Append newest entries at the top.
 
+## Grid default and last-index timestamp (2026-12-22)
+
+- **Default view is grid.** `DEFAULT_LIBRARY_QUERY.view` is now `grid`; URLs omit the default grid
+  value (`/` renders grid) and encode `view=list` only when list is chosen. Existing search, sort
+  and filter links preserve the chosen view. Updated `query.ts` tests cover default grid, explicit
+  list serialization and stripping the default view.
+- **Last indexed timestamp.** Schema v6 adds an `app_meta` key/value table and `last_indexed_ms`
+  methods. A successful `run_reconcile` pass (startup, watcher, periodic or manual Rescan) records
+  the completion time; failures leave the previous value intact. `/api/health` exposes
+  `last_indexed_ms` (null before the first successful scan). The catalog sidebar footer shows a
+  `Last indexed` timestamp above the Rescan button using a semantic `<time>` element, updated by
+  the existing health refresh/SSE path. Verified against a 3-PDF fixture: grid was default at `/`,
+  explicit list persisted across reload, and Rescan advanced both the API timestamp and the
+  rendered `<time datetime>` value.
+
 ## Reader AI retrieval relevance (2026-12-22)
 
 - **Unrelated cookbook sources.** For the screenshot question `are you able to see this screenshot?`,

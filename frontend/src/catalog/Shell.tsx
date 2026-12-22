@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { DirCount, Health } from "../types";
+import { formatFullDateTime } from "../format";
 import { libraryHref, type LibraryQuery } from "../library/query";
 import { Link } from "../router";
 import { Icon } from "./Icon";
@@ -231,6 +232,23 @@ export function CatalogShell({
             railFooter
           ) : (
             <>
+              <div className="rail-index" title="Last completed library scan">
+                <span className="rail-index-label">Last indexed</span>
+                <time
+                  className="rail-index-time"
+                  dateTime={
+                    health?.last_indexed_ms != null
+                      ? new Date(health.last_indexed_ms).toISOString()
+                      : undefined
+                  }
+                >
+                  {!health
+                    ? "…"
+                    : health.last_indexed_ms != null
+                      ? formatFullDateTime(health.last_indexed_ms)
+                      : "Not yet"}
+                </time>
+              </div>
               <button
                 type="button"
                 className="btn-quiet rail-rescan"

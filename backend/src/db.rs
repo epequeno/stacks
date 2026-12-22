@@ -99,6 +99,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS doc_pages_fts USING fts5(
   text,
   tokenize = "porter unicode61 remove_diacritics 2"
 );
+CREATE TABLE IF NOT EXISTS app_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 "#;
 
 pub struct Db {
@@ -263,6 +267,20 @@ fn migrate_v4_to_v5(conn: &mut Connection) -> Result<()> {
     Ok(())
 }
 
+const APP_META_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS app_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+"#;
+
+fn migrate_v5_to_v6(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(APP_META_SCHEMA)?;
+    tx.commit()?;
+    Ok(())
+}
+
 fn row_to_doc(row: &rusqlite::Row<'_>) -> rusqlite::Result<DocRecord> {
     Ok(DocRecord {
         id: row.get(0)?,
@@ -303,7 +321,7 @@ impl Db {
         match version {
             0 => {
                 conn.execute_batch(SCHEMA)?;
-                conn.pragma_update(None, "user_version", 5)?;
+                conn.pragma_update(None, "user_version", 6)?;
             }
             1 => {
                 migrate_v1_to_v2(&mut conn)?;
@@ -314,6 +332,8 @@ impl Db {
                 conn.pragma_update(None, "user_version", 4)?;
                 migrate_v4_to_v5(&mut conn)?;
                 conn.pragma_update(None, "user_version", 5)?;
+                migrate_v5_to_v6(&mut conn)?;
+                conn.pragma_update(None, "user_version", 6)?;
             }
             2 => {
                 migrate_v2_to_v3(&mut conn)?;
@@ -322,23 +342,55 @@ impl Db {
                 conn.pragma_update(None, "user_version", 4)?;
                 migrate_v4_to_v5(&mut conn)?;
                 conn.pragma_update(None, "user_version", 5)?;
+                migrate_v5_to_v6(&mut conn)?;
+                conn.pragma_update(None, "user_version", 6)?;
             }
             3 => {
                 migrate_v3_to_v4(&mut conn)?;
                 conn.pragma_update(None, "user_version", 4)?;
                 migrate_v4_to_v5(&mut conn)?;
                 conn.pragma_update(None, "user_version", 5)?;
+                migrate_v5_to_v6(&mut conn)?;
+                conn.pragma_update(None, "user_version", 6)?;
             }
             4 => {
                 migrate_v4_to_v5(&mut conn)?;
                 conn.pragma_update(None, "user_version", 5)?;
+                migrate_v5_to_v6(&mut conn)?;
+                conn.pragma_update(None, "user_version", 6)?;
             }
-            5 => {}
+            5 => {
+                migrate_v5_to_v6(&mut conn)?;
+                conn.pragma_update(None, "user_version", 6)?;
+            }
+            6 => {}
             _ => return Err(rusqlite::Error::InvalidQuery),
         }
         Ok(Self {
             conn: Mutex::new(conn),
         })
+    }
+
+    pub fn last_indexed_ms(&self) -> Result<Option<i64>> {
+        let conn = self.conn.lock().unwrap();
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT value FROM app_meta WHERE key = 'last_indexed_ms'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(raw.and_then(|value| value.parse().ok()))
+    }
+
+    pub fn set_last_indexed_ms(&self, ms: i64) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO app_meta (key, value) VALUES ('last_indexed_ms', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![ms.to_string()],
+        )?;
+        Ok(())
     }
 
     pub fn ignored_files_snapshot(&self) -> Result<Vec<IgnoredFile>> {
@@ -1583,7 +1635,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
         drop(conn);
         let reopened = Db::open(&path).unwrap();
         assert!(reopened.annotation(10).unwrap().is_some());
@@ -1687,7 +1739,23 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
+    }
+
+    #[test]
+    fn last_indexed_timestamp_persists_in_app_meta() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        {
+            let db = Db::open(&path).unwrap();
+            assert_eq!(db.last_indexed_ms().unwrap(), None);
+            db.set_last_indexed_ms(1_234).unwrap();
+            assert_eq!(db.last_indexed_ms().unwrap(), Some(1_234));
+            db.set_last_indexed_ms(5_678).unwrap();
+            assert_eq!(db.last_indexed_ms().unwrap(), Some(5_678));
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.last_indexed_ms().unwrap(), Some(5_678));
     }
 
     #[test]
@@ -1701,7 +1769,7 @@ mod tests {
                  INSERT INTO documents (id, hash, path) VALUES (1, 'keep', 'keep.pdf');",
             )
             .unwrap();
-            conn.pragma_update(None, "user_version", 6).unwrap();
+            conn.pragma_update(None, "user_version", 7).unwrap();
         }
 
         assert!(Db::open(&path).is_err());
@@ -1710,7 +1778,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 6);
+        assert_eq!(version, 7);
         let kept: (String, String) = conn
             .query_row("SELECT hash, path FROM documents WHERE id = 1", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
@@ -1788,7 +1856,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
         drop(conn);
         let reopened = Db::open(&path).unwrap();
         assert_eq!(

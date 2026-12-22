@@ -113,8 +113,9 @@ given a running daemon and `BOOK_READER_URL` pointing at a reader route.
 - Indexes `*.pdf` recursively. Identical bytes collapse to one document by BLAKE3 hash; later
   renames follow the hash. Non-PDF files are ignored. Duplicate paths are remembered in a small
   ignored-files table so later scans stay hash-free.
-- Catalog with list/grid, URL-backed search, sort, unread/missing filters, subject tree, inspector
-  timeline, activity feed and live SSE updates from the filesystem watcher and rescans.
+- Catalog with grid (default) and list views, URL-backed search, sort, unread/missing filters,
+  subject tree, inspector timeline, activity feed and live SSE updates from the filesystem watcher
+  and rescans. The sidebar near Rescan shows the last successful library index timestamp.
 - **Reading now** shelf: click the star on any book card, list row, details drawer or reader toolbar
   to pin/unpin it. The Reading now view shows starred books, sorted by Recent read by default, with
   their saved page/progress; selecting a book resumes at the saved position. Shelf membership is

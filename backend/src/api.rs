@@ -114,6 +114,7 @@ async fn api_not_found() -> ApiError {
 async fn health(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let (documents, indexed, missing) = state.db.counts()?;
     let shelf = state.db.shelf_count()?;
+    let last_indexed_ms = state.db.last_indexed_ms()?;
     Ok(Json(json!({
         "ok": true,
         "books_dir": state.config.books_dir.to_string_lossy(),
@@ -125,6 +126,7 @@ async fn health(State(state): State<AppState>) -> Result<Json<Value>, ApiError> 
             "shelf": shelf,
         },
         "indexing": state.indexing.load(std::sync::atomic::Ordering::SeqCst),
+        "last_indexed_ms": last_indexed_ms,
     })))
 }
 

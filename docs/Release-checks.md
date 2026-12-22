@@ -2,6 +2,25 @@
 
 [Implementation plan](Implementation-plan.md) · [Project home](Home.md)
 
+## Grid default and last-index timestamp verification (2026-12-22)
+
+- **Scope:** fixture backend with 3 PDFs and Chromium at 1440×900; no external network calls.
+- **Grid default:** `/` rendered the Grid toggle active with 3 cards and 0 list rows, with no `view`
+  query parameter; choosing List produced `/?view=list` with 3 rows and survived reload; choosing
+  Grid again returned `/` with 3 cards. Updated query tests cover `DEFAULT_LIBRARY_QUERY`, default
+  grid omission, explicit list encoding, and default stripping.
+- **Last indexed:** `/api/health` returned `last_indexed_ms`; the rail footer rendered
+  `Last indexed` / `Dec 22, 2026, 01:25 PM` with a matching `<time datetime>`. After waiting 1.1
+  seconds and clicking Rescan, `last_indexed_ms` advanced from `1797967521536` to `1797967533195`
+  and the rendered `<time datetime>` updated to `2026-12-22T19:25:33.195Z` while the button returned
+  from `Rescanning…` to `Rescan`.
+- **Backend persistence:** schema v6 migration adds `app_meta`; tests cover timestamp persistence
+  across reopen, null health before first reconcile, and `run_reconcile` setting the health value.
+  Existing migration-version tests updated for v6.
+- **Tests:** backend 71 tests (37 library units, 7 AI integration, 14 API, 9 index, 4 text-index),
+  frontend 142 Vitest tests, desktop 8 tests; backend fmt/Clippy, frontend typecheck and production
+  build, desktop compile pass.
+
 ## Reader AI relevance filtering verification (2026-12-22)
 
 - **Scope:** investigated the latest reader conversation whose stored sources included unrelated cookbook and other cookbooks despite focus on the active calculus exercises; no live paid
