@@ -2,6 +2,22 @@
 
 Deviations and choices not locked by `PLAN.md`. Append newest entries at the top.
 
+## Reader AI retrieval relevance (2026-12-22)
+
+- **Unrelated cookbook sources.** For the screenshot question `are you able to see this screenshot?`,
+  `tokenize_query` kept `able`, and `score_text` used substring matching, so `able` matched the
+  chapter `Table of Contents` in cookbook outlines (weight 2 each). Because context collection also
+  padded results to the limit with zero-score entries, cookbooks such as unrelated cookbook
+  entered the reader context even though the focused calculus book was `[1]`.
+- **Fix.** Expanded conversational/image filler stopwords (`are`, `you`, `able`, `see`,
+  `screenshot`, `page`, `explain`, etc.), changed metadata, outline, passage-quality and excerpt
+  matching from substring checks to whole-word matching with simple plural handling, and omitted
+  zero-score catalog entries while always keeping the focused reader candidate first. The
+  screenshot question now produces no search tokens and yields only the focused reading context.
+  Added unit regressions for tokenizer filler, word-boundary/plural matching, focused screenshot
+  context excluding a cached `Table of Contents` cookbook, and library context omitting
+  zero-score documents.
+
 ## AI chat latency, diagnostics, and reader-panel dark theme (2026-12-22)
 
 - **Unanswered screenshot chat root cause.** `build_library_context` ran `pdftohtml` lazily for every

@@ -167,7 +167,9 @@ Ask is curated and vision-first:
   selecting an excerpt. Cached outlines under `cache/outlines/<hash>.json` are read without running
   subprocesses; the focused reader book and the background text indexer populate missing caches
   with `pdftohtml` one book at a time, so building chat context does not extract outlines for the
-  whole library.
+  whole library. Retrieval ignores common conversational and screenshot-question words, matches
+  whole words (with simple plurals) instead of substrings, and omits catalog entries with no
+  positive match; the focused reader candidate is always retained first.
 - Conversations are append-only JSONL files under `data/ai/conversations/<id>.jsonl`; uploaded
   images are stored under `data/ai/attachments/<id>/`. They stay local until deleted, and deleting a
   chat removes its attachment folder. Retrying a failed reply appends a new assistant entry; the

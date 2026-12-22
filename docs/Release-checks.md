@@ -2,6 +2,24 @@
 
 [Implementation plan](Implementation-plan.md) · [Project home](Home.md)
 
+## Reader AI relevance filtering verification (2026-12-22)
+
+- **Scope:** investigated the latest reader conversation whose stored sources included unrelated cookbook and other cookbooks despite focus on the active calculus exercises; no live paid
+  OpenRouter completion.
+- **Root cause:** query `are you able to see this screenshot?` produced token `able`; substring
+  scoring matched `able` inside `Table of Contents` in cookbook outlines (score 2), and zero-score
+  entries were padded into the 10-source limit. The focused book remained `[1]`, but unrelated
+  cookbooks occupied `[2]`–`[10]`.
+- **Fix verification:** tokenizer now drops the screenshot/conversational filler so the query has
+  no search tokens; scoring uses whole-word matching with simple plural handling; zero-score
+  entries are omitted while focus remains first. New unit tests cover tokenizer filler,
+  word-boundary/plural matching, the exact screenshot question excluding a cached
+  `Table of Contents` cookbook, and library context omitting zero-score documents.
+- **Tests:** backend 69 tests (36 library units, 7 AI integration, 13 API, 9 index, 4 text-index),
+  frontend 142 Vitest tests, desktop 8 tests; backend fmt/Clippy, frontend typecheck and production
+  build, desktop compile pass.
+- **Not observed:** a live paid DeepSeek completion after the retrieval change.
+
 ## AI chat latency, logging, and reader-panel dark theme verification (2026-12-22)
 
 - **Scope:** diagnose the unanswered real screenshot chat from local JSONL/cache timestamps;

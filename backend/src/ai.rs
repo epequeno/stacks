@@ -768,23 +768,7 @@ pub fn excerpt_for_text(text: &str, tokens: &[String], max_chars: usize) -> Stri
     if total <= max_chars {
         return collapsed;
     }
-    let lower = collapsed.to_lowercase();
-    let mut match_char: Option<usize> = None;
-    for token in tokens {
-        if token.is_empty() {
-            continue;
-        }
-        if let Some(byte_index) = lower.find(&token.to_lowercase()) {
-            let char_index = lower[..byte_index].chars().count();
-            if match_char
-                .map(|current| char_index < current)
-                .unwrap_or(true)
-            {
-                match_char = Some(char_index);
-            }
-        }
-    }
-    let match_char = match_char.unwrap_or(0);
+    let match_char = find_token_match_char(&collapsed, tokens).unwrap_or(0);
     let mut start = match_char.saturating_sub(max_chars / 4);
     if start > 0 {
         while start > 0 && !chars[start - 1].is_whitespace() {
@@ -812,10 +796,7 @@ pub fn excerpt_for_text(text: &str, tokens: &[String], max_chars: usize) -> Stri
 
 fn passage_quality(text: &str, tokens: &[String]) -> i64 {
     let lower = text.to_lowercase();
-    let hits = tokens
-        .iter()
-        .filter(|token| lower.contains(token.as_str()))
-        .count() as i64;
+    let hits = count_token_matches_lower(&lower, tokens);
     let toc_lines = text
         .lines()
         .filter(|line| line.matches(". .").count() >= 2)
@@ -848,9 +829,134 @@ fn chapter_for_page(outline: &[OutlineItem], page: i64) -> Option<String> {
 
 pub fn tokenize_query(query: &str) -> Vec<String> {
     const STOP: &[&str] = &[
-        "the", "and", "for", "with", "which", "best", "book", "books", "start", "about", "is",
-        "to", "of", "in", "on", "as", "it", "my", "should", "what", "can", "from", "or", "read",
-        "a", "an", "this", "that", "relates", "related", "how", "do", "i",
+        "the",
+        "and",
+        "for",
+        "with",
+        "which",
+        "best",
+        "book",
+        "books",
+        "start",
+        "about",
+        "is",
+        "to",
+        "of",
+        "in",
+        "on",
+        "as",
+        "it",
+        "my",
+        "should",
+        "what",
+        "can",
+        "from",
+        "or",
+        "read",
+        "a",
+        "an",
+        "this",
+        "that",
+        "relates",
+        "related",
+        "how",
+        "do",
+        "i",
+        "are",
+        "you",
+        "your",
+        "yours",
+        "we",
+        "us",
+        "our",
+        "they",
+        "them",
+        "their",
+        "he",
+        "she",
+        "his",
+        "her",
+        "its",
+        "me",
+        "please",
+        "able",
+        "see",
+        "saw",
+        "show",
+        "tell",
+        "explain",
+        "describe",
+        "does",
+        "did",
+        "was",
+        "were",
+        "be",
+        "been",
+        "being",
+        "have",
+        "has",
+        "had",
+        "would",
+        "could",
+        "will",
+        "shall",
+        "may",
+        "might",
+        "must",
+        "there",
+        "here",
+        "then",
+        "than",
+        "so",
+        "if",
+        "not",
+        "no",
+        "yes",
+        "just",
+        "also",
+        "very",
+        "more",
+        "most",
+        "some",
+        "any",
+        "all",
+        "each",
+        "every",
+        "one",
+        "like",
+        "need",
+        "want",
+        "help",
+        "know",
+        "think",
+        "look",
+        "looks",
+        "looking",
+        "say",
+        "says",
+        "said",
+        "passage",
+        "passages",
+        "selection",
+        "selected",
+        "quote",
+        "quoted",
+        "screenshot",
+        "screenshots",
+        "image",
+        "images",
+        "picture",
+        "pictures",
+        "attached",
+        "page",
+        "pages",
+        "chapter",
+        "chapters",
+        "section",
+        "sections",
+        "figure",
+        "figures",
+        "text",
     ];
     let mut seen = HashSet::new();
     let mut tokens = Vec::new();
@@ -868,16 +974,69 @@ pub fn tokenize_query(query: &str) -> Vec<String> {
     tokens
 }
 
+fn word_matches_token(word: &str, token: &str) -> bool {
+    if word == token {
+        return true;
+    }
+    if token.len() > 3 && token.strip_suffix('s') == Some(word) {
+        return true;
+    }
+    if word.len() > 3 && word.strip_suffix('s') == Some(token) {
+        return true;
+    }
+    if token.len() > 4 && token.strip_suffix("es") == Some(word) {
+        return true;
+    }
+    if word.len() > 4 && word.strip_suffix("es") == Some(token) {
+        return true;
+    }
+    false
+}
+
+fn count_token_matches_lower(lower: &str, tokens: &[String]) -> i64 {
+    if tokens.is_empty() {
+        return 0;
+    }
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    tokens
+        .iter()
+        .filter(|token| words.iter().any(|word| word_matches_token(word, token)))
+        .count() as i64
+}
+
+fn find_token_match_char(text: &str, tokens: &[String]) -> Option<usize> {
+    if tokens.is_empty() {
+        return None;
+    }
+    let lower = text.to_lowercase();
+    let mut word_start: Option<usize> = None;
+    for (byte_index, ch) in lower
+        .char_indices()
+        .chain(std::iter::once((lower.len(), ' ')))
+    {
+        if ch.is_alphanumeric() {
+            if word_start.is_none() {
+                word_start = Some(byte_index);
+            }
+        } else if let Some(start) = word_start.take() {
+            let word = &lower[start..byte_index];
+            if tokens.iter().any(|token| word_matches_token(word, token)) {
+                return Some(lower[..start].chars().count());
+            }
+        }
+    }
+    None
+}
+
 fn score_text(tokens: &[String], text: &str, weight: i64) -> i64 {
     if tokens.is_empty() {
         return 0;
     }
     let lower = text.to_lowercase();
-    tokens
-        .iter()
-        .filter(|token| lower.contains(token.as_str()))
-        .count() as i64
-        * weight
+    count_token_matches_lower(&lower, tokens) * weight
 }
 
 fn decode_xml_entities(input: &str) -> String {
@@ -1200,7 +1359,13 @@ fn build_library_context_with_focus(
         scored.insert(0, focused);
     }
     let mut candidates = Vec::new();
-    for (_, _, _, mut candidate) in scored.into_iter().take(limit) {
+    for (score, _, _, mut candidate) in scored {
+        if !candidate.focus && score <= 0 {
+            continue;
+        }
+        if candidates.len() >= limit {
+            break;
+        }
         candidate.source.n = candidates.len() + 1;
         candidates.push(candidate);
     }
@@ -1524,6 +1689,116 @@ mod tests {
         assert!(prompt.contains("currently reading [1] Focused Book at page 7"));
         assert!(prompt.contains("Context: current reader page or selection"));
         assert!(prompt.contains("Excerpt: Selected passage about gradient descent."));
+    }
+
+    #[test]
+    fn tokenization_ignores_conversational_and_screenshot_filler() {
+        assert!(tokenize_query("are you able to see this screenshot?").is_empty());
+        assert_eq!(score_text(&["able".into()], "Table of Contents", 2), 0);
+        assert!(score_text(&["gradients".into()], "Gradient Descent", 6) > 0);
+    }
+
+    #[test]
+    fn screenshot_question_with_reader_focus_excludes_unrelated_toc_cookbook() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let books = dir.path().join("books");
+        fs::create_dir_all(cache.join("outlines")).unwrap();
+        fs::create_dir_all(&books).unwrap();
+        let db = Db::open_memory().unwrap();
+        let focused = db
+            .insert_document("hash-calculus", "math/calculus.pdf", 100, 1, 1)
+            .unwrap();
+        db.update_document_metadata(
+            focused,
+            Some(300),
+            Some("Example Calculus"),
+            Some("Example Author"),
+        )
+        .unwrap();
+        let cookbook = db
+            .insert_document("hash-cookbook", "electronics/example-cookbook.pdf", 100, 1, 1)
+            .unwrap();
+        db.update_document_metadata(
+            cookbook,
+            Some(500),
+            Some("Example Cookbook"),
+            Some("Example Author"),
+        )
+        .unwrap();
+        fs::write(
+            cache.join("outlines/hash-cookbook.json"),
+            serde_json::to_string(&vec![OutlineItem {
+                title: "Table of Contents".into(),
+                page: 5,
+                depth: 0,
+            }])
+            .unwrap(),
+        )
+        .unwrap();
+
+        let context = build_reader_context(
+            &db,
+            &cache,
+            &books,
+            "are you able to see this screenshot?",
+            5,
+            ReaderFocus {
+                doc_id: focused,
+                page: Some(18),
+                selected_text: None,
+            },
+        );
+        assert_eq!(context.candidates.len(), 1);
+        assert_eq!(context.candidates[0].source.doc_id, focused);
+        assert!(context.candidates[0].focus);
+    }
+
+    #[test]
+    fn library_context_omits_zero_score_documents() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let books = dir.path().join("books");
+        fs::create_dir_all(cache.join("outlines")).unwrap();
+        fs::create_dir_all(&books).unwrap();
+        let db = Db::open_memory().unwrap();
+        let relevant = db
+            .insert_document("hash-ml", "math/optimization.pdf", 100, 1, 1)
+            .unwrap();
+        db.update_document_metadata(
+            relevant,
+            Some(200),
+            Some("Optimization for Machine Learning"),
+            None,
+        )
+        .unwrap();
+        let unrelated = db
+            .insert_document("hash-cookbook", "electronics/example-cookbook.pdf", 100, 1, 1)
+            .unwrap();
+        db.update_document_metadata(
+            unrelated,
+            Some(500),
+            Some("Example Cookbook"),
+            Some("Example Author"),
+        )
+        .unwrap();
+        fs::write(
+            cache.join("outlines/hash-cookbook.json"),
+            serde_json::to_string(&vec![OutlineItem {
+                title: "Table of Contents".into(),
+                page: 5,
+                depth: 0,
+            }])
+            .unwrap(),
+        )
+        .unwrap();
+        let context = build_library_context(&db, &cache, &books, "optimization", 5);
+        let ids: Vec<i64> = context
+            .candidates
+            .iter()
+            .map(|candidate| candidate.source.doc_id)
+            .collect();
+        assert_eq!(ids, vec![relevant]);
     }
 
     #[test]
