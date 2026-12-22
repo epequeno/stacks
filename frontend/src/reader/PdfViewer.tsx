@@ -30,6 +30,7 @@ import {
   type PdfViewportTransformLike,
   type RectBox,
 } from "./coords";
+import { pageSpacing } from "./pageSpacing";
 import { resolveDestPage } from "./pdf";
 import { placeSelectionPalette, selectionBounds } from "./selection";
 import {
@@ -88,6 +89,7 @@ export interface PdfViewerProps {
   annotations: Annotation[];
   selectedAnnotationId: number | null;
   missing?: boolean;
+  tightPages: boolean;
   onPosition(page: number, offset: number): void;
   onMetrics(fitWidth: number, fitPage: number): void;
   onPdfDoc(doc: PDFDocumentProxy): void;
@@ -128,8 +130,6 @@ interface PageLink {
 }
 
 const MAX_CANVAS_PIXELS = 16_000_000;
-const PDF_PADDING_TOP = 24;
-const PDF_PAGE_GAP = 20;
 
 function PageView({
   num,
@@ -374,6 +374,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     annotations,
     selectedAnnotationId,
     missing = false,
+    tightPages,
     onPosition,
     onMetrics,
     onPdfDoc,
@@ -403,6 +404,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const lastReportedRef = useRef({ page: 0, offset: -1 });
   const rafRef = useRef<number | null>(null);
   const lastScaleRef = useRef<number | null>(null);
+  const lastTightRef = useRef<boolean | null>(null);
+  const spacing = pageSpacing(tightPages);
   const pageViewportsRef = useRef<Record<number, PdfViewportTransformLike>>({});
   const paletteRef = useRef<HTMLDivElement | null>(null);
 
@@ -509,20 +512,20 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
 
   const fitWidthScale = useMemo(() => {
     if (!defaultDims || viewSize.width <= 0) return 1;
-    return clamp((viewSize.width - 56) / defaultDims.width, 0.5, 4);
-  }, [defaultDims, viewSize.width]);
+    return clamp((viewSize.width - spacing.fitInsetX) / defaultDims.width, 0.5, 4);
+  }, [defaultDims, viewSize.width, spacing]);
 
   const fitPageScale = useMemo(() => {
     if (!defaultDims || viewSize.width <= 0 || viewSize.height <= 0) return 1;
     return clamp(
       Math.min(
-        (viewSize.width - 56) / defaultDims.width,
-        (viewSize.height - 56) / defaultDims.height,
+        (viewSize.width - spacing.fitInsetX) / defaultDims.width,
+        (viewSize.height - spacing.fitInsetY) / defaultDims.height,
       ),
       0.5,
       4,
     );
-  }, [defaultDims, viewSize.width, viewSize.height]);
+  }, [defaultDims, viewSize.width, viewSize.height, spacing]);
 
   const effectiveScale = resolveZoomScale(zoom, fitWidthScale, fitPageScale);
 
@@ -564,8 +567,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   );
 
   const pageBoxes = useMemo(
-    () => layoutPages(pageSizes, effectiveScale, PDF_PAGE_GAP, PDF_PADDING_TOP),
-    [pageSizes, effectiveScale],
+    () => layoutPages(pageSizes, effectiveScale, spacing.gap, spacing.paddingTop),
+    [pageSizes, effectiveScale, spacing],
   );
 
   const measureMetrics = useCallback(
@@ -644,22 +647,27 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     };
   }, [pdfDoc, defaultDims, restored, initialPage, initialOffset, initialPoint, jumpToPage]);
 
-  // Keep the reading position anchored when zoom or panel width changes the scale.
+  // Keep the reading position anchored when zoom, panel width or page spacing changes.
   useLayoutEffect(() => {
     if (!restored) {
       lastScaleRef.current = effectiveScale;
+      lastTightRef.current = tightPages;
       return;
     }
-    if (lastScaleRef.current == null) {
+    if (lastScaleRef.current == null || lastTightRef.current == null) {
       lastScaleRef.current = effectiveScale;
+      lastTightRef.current = tightPages;
       return;
     }
-    if (Math.abs(lastScaleRef.current - effectiveScale) > 1e-6) {
-      lastScaleRef.current = effectiveScale;
+    const scaleChanged = Math.abs(lastScaleRef.current - effectiveScale) > 1e-6;
+    const spacingChanged = lastTightRef.current !== tightPages;
+    lastScaleRef.current = effectiveScale;
+    lastTightRef.current = tightPages;
+    if (scaleChanged || spacingChanged) {
       const anchor = currentRef.current;
       jumpToPage(anchor.page, anchor.offset);
     }
-  }, [effectiveScale, restored, jumpToPage]);
+  }, [effectiveScale, tightPages, restored, jumpToPage]);
 
   const computePosition = useCallback(() => {
     const container = scrollRef.current;
@@ -753,7 +761,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   return (
     <div
       ref={scrollRef}
-      className="pdf-scroll"
+      className={`pdf-scroll${tightPages ? " is-tight" : ""}`}
       onScroll={onScroll}
       tabIndex={0}
       aria-label="PDF pages"
@@ -783,7 +791,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       {!error && !pdfDoc && <p className="muted pdf-loading">Loading PDF…</p>}
       {pdfDoc && defaultDims && (
         <div
-          className="pdf-pages"
+          className={`pdf-pages${tightPages ? " is-tight" : ""}`}
           style={{ visibility: restored ? "visible" : "hidden" }}
         >
           {pageNumbers.map((n) => {

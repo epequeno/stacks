@@ -61,6 +61,7 @@ pub fn summary_from_state(state: &AppState, id: i64) -> Option<DocumentSummary> 
         last_opened_ms: detail.last_opened_ms,
         read_page: detail.read_state.map(|s: ReadingState| s.page),
         has_thumb: state.thumbs.exists(&detail.hash),
+        shelved: detail.shelved,
     };
     Some(summary)
 }

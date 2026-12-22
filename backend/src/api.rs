@@ -11,7 +11,7 @@ use axum::http::header::{
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use futures_util::StreamExt as _;
 use serde::Deserialize;
@@ -93,6 +93,7 @@ pub fn build_router(state: AppState) -> Router {
                 .put(put_book_folder)
                 .delete(delete_book_folder),
         )
+        .route("/docs/{id}/shelf", put(add_shelf).delete(remove_shelf))
         .merge(crate::ai_api::router())
         .fallback(api_not_found);
 
@@ -143,7 +144,7 @@ async fn library(
         return Err(ApiError::bad_request("invalid sort"));
     }
     let filter = params.filter.unwrap_or_else(|| "all".into());
-    if !matches!(filter.as_str(), "all" | "unread" | "missing") {
+    if !matches!(filter.as_str(), "all" | "unread" | "missing" | "shelf") {
         return Err(ApiError::bad_request("invalid filter"));
     }
     let query = LibraryQuery {
@@ -159,6 +160,26 @@ async fn library(
         item.has_thumb = state.thumbs.exists(&item.hash);
     }
     Ok(Json(items))
+}
+
+async fn add_shelf(
+    State(state): State<AppState>,
+    AxPath(id): AxPath<i64>,
+) -> Result<Json<Value>, ApiError> {
+    match state.db.set_shelved(id, true, now_ms())? {
+        Some(_) => Ok(Json(serde_json::json!({ "shelved": true }))),
+        None => Err(ApiError::not_found("document not found")),
+    }
+}
+
+async fn remove_shelf(
+    State(state): State<AppState>,
+    AxPath(id): AxPath<i64>,
+) -> Result<Json<Value>, ApiError> {
+    match state.db.set_shelved(id, false, now_ms())? {
+        Some(_) => Ok(Json(serde_json::json!({ "shelved": false }))),
+        None => Err(ApiError::not_found("document not found")),
+    }
 }
 
 async fn dirs(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {

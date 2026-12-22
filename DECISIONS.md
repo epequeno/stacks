@@ -46,6 +46,28 @@ Open `docs/` as the project Obsidian vault. It is not the user's reading vault o
 
 ## Implementation notes
 
+- **M7 Reading now shelf and tight continuous pages (2026-12-22).** SQLite schema version 4 adds
+  `shelf_items(doc_id PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE, added_ms)` so shelf
+  membership follows hash-backed document identity through renames and missing/restored files; the
+  v3→v4 migration runs in a transaction and fresh installs create the table directly. `GET
+  /api/library?filter=shelf` reuses the catalog query/sort/search pagination; `PUT` and `DELETE
+  /api/docs/{id}/shelf` are idempotent (404 for unknown documents) and return `{"shelved": bool}`.
+  `DocumentSummary`/`DocumentDetail` expose `shelved`, so every UI surface renders one consistent
+  filled/outline star toggle. The sidebar adds **Reading now** linking to the existing catalog view
+  with `filter=shelf` and `sort=recent_read` rather than a second book-list convention; star
+  controls live on list rows, grid cards, the detail drawer and the reader toolbar. The shelf list is
+  optimistic on toggle and reloads on failure; missing files stay listed with their existing badge.
+- **Tight continuous PDF pages.** The reader remains one vertically scrolling document; a new
+  `Tight pages` toolbar toggle defaults on and persists in `localStorage` (`book-reader.tight-pages`).
+  Tight mode uses a 2px page gap, thin page outline, and 4px/12px/24px outer padding (versus the
+  roomier 20px gap and 24px/28px/64px padding); fit-width/fit-page insets and all scroll-position
+  geometry share the same `pageSpacing` values. Toggling spacing or zoom re-anchors the current page
+  and fractional offset through the existing position model. Reader toolbar star controls the same
+  shelf flag as the catalog. Verified in Chromium on the Mathematics for Machine Learning fixture:
+  default tight mode measured a 2px gap and continuous scroll height 86,246px; toggling normal gave
+  20px gap and `24px 28px 64px` padding while keeping page 3 at the same viewport top; reload kept
+  tight mode and page 3. Reading now showed starred books ordered by Recently read with page
+  progress, and the phone layout had no horizontal overflow.
 - **M6 Phase A: Ask prototype (OpenRouter, catalog/outline context).** Added a dedicated `/ask`
   workspace matching the design B12–B17 direction: shared Stacks rail with saved chats, indexed
   thread with a source margin, KaTeX/Markdown rendering, screenshot upload/paste preview, curated

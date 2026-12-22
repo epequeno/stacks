@@ -1239,3 +1239,128 @@ async fn spa_fallback_serves_index_for_client_routes() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn shelf_pin_filter_detail_and_removal() {
+    let env = setup().await;
+    let a = env
+        .state
+        .db
+        .insert_document("hash-shelf-a", "shelf/a.pdf", 100, 1, 1)
+        .unwrap();
+    let b = env
+        .state
+        .db
+        .insert_document("hash-shelf-b", "shelf/b.pdf", 100, 1, 1)
+        .unwrap();
+
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .method("PUT")
+            .uri(format!("/api/docs/{a}/shelf"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["shelved"], true);
+
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/{a}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let detail: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(detail["shelved"], true);
+
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri("/api/library?filter=shelf&sort=recent_read")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["id"], a);
+    assert_eq!(list[0]["shelved"], true);
+
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri("/api/library?filter=shelf")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/docs/{a}/shelf"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["shelved"], false);
+
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri("/api/library?filter=shelf")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+
+    let (_, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/{b}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    let detail: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(detail["shelved"], false);
+
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .method("PUT")
+            .uri("/api/docs/999/shelf")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

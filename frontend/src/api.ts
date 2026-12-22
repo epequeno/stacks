@@ -105,6 +105,10 @@ export const api = {
     }),
   opened: (id: number) =>
     request<void>(`/api/docs/${id}/opened`, { method: "POST" }),
+  setShelf: (id: number, shelved: boolean) =>
+    request<{ shelved: boolean }>(`/api/docs/${id}/shelf`, {
+      method: shelved ? "PUT" : "DELETE",
+    }),
 
   annotations: (id: number, opts?: ApiOptions) =>
     request<Annotation[]>(

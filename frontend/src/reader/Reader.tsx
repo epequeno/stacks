@@ -4,6 +4,7 @@ import { api } from "../api";
 import { errorMessage, displayTitle, formatBytes } from "../format";
 import { catalogReturnHref, readCatalogReturn } from "../library/returnState";
 import { Link } from "../router";
+import { Icon } from "../catalog/Icon";
 import type {
   Annotation,
   BookFolderMapping,
@@ -29,6 +30,10 @@ import {
   type PdfViewerHandle,
 } from "./PdfViewer";
 import { NotesPanel } from "./NotesPanel";
+import {
+  TIGHT_PAGES_STORAGE_KEY,
+  parseTightPagesPreference,
+} from "./pageSpacing";
 import { ReadingStateSaver, waitForPendingStateWrites } from "./save";
 import { resolveOutline, type RawOutlineNode, type TocEntry } from "./toc";
 import { TocPanel } from "./TocPanel";
@@ -87,6 +92,15 @@ export function Reader({
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [savedState, setSavedState] = useState<ReadingState | null>(null);
+  const [shelved, setShelved] = useState(false);
+  const [shelfBusy, setShelfBusy] = useState(false);
+  const [tightPages, setTightPages] = useState(() => {
+    try {
+      return parseTightPagesPreference(window.localStorage.getItem(TIGHT_PAGES_STORAGE_KEY));
+    } catch {
+      return true;
+    }
+  });
   const [temporary, setTemporary] = useState(citation != null);
   const [citationPoint, setCitationPoint] = useState<CitationPoint | null>(
     citation?.point ?? null,
@@ -141,6 +155,8 @@ export function Reader({
       setDoc(d);
       setBookFolder(folder);
       setSavedState(state);
+      setShelved(d.shelved);
+      setShelfBusy(false);
       setAnnotations(sortAnnotations(anns));
       const savedZoom = state?.zoom ?? null;
       const zoomMode = fromSavedZoom(savedZoom);
@@ -206,6 +222,32 @@ export function Reader({
   useEffect(() => {
     api.opened(docId).catch(() => {});
   }, [docId]);
+
+  const toggleTightPages = useCallback(() => {
+    setTightPages((current) => {
+      const next = !current;
+      try {
+        window.localStorage.setItem(TIGHT_PAGES_STORAGE_KEY, String(next));
+      } catch {
+        // A blocked storage backend should not prevent the layout toggle.
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleShelf = useCallback(async () => {
+    if (shelfBusy) return;
+    const next = !shelved;
+    setShelfBusy(true);
+    try {
+      await api.setShelf(docId, next);
+      setShelved(next);
+    } catch (e) {
+      setActionError(errorMessage(e));
+    } finally {
+      setShelfBusy(false);
+    }
+  }, [docId, shelved, shelfBusy]);
 
   const changeZoom = useCallback(
     (mode: ZoomMode) => {
@@ -865,6 +907,30 @@ export function Reader({
           <div className="panel-toggles">
             <button
               type="button"
+              className={`btn-quiet${tightPages ? " active" : ""}`}
+              aria-pressed={tightPages}
+              title="Reduce space between PDF pages for continuous reading"
+              onClick={toggleTightPages}
+            >
+              Tight pages
+            </button>
+            <button
+              type="button"
+              className={`btn-quiet shelf-toolbar-toggle${shelved ? " active" : ""}`}
+              aria-pressed={shelved}
+              aria-label={
+                shelved ? "Remove from Reading now" : "Add to Reading now"
+              }
+              title={
+                shelved ? "Remove from Reading now" : "Add to Reading now"
+              }
+              disabled={shelfBusy}
+              onClick={() => void toggleShelf()}
+            >
+              <Icon name="star" size={17} filled={shelved} />
+            </button>
+            <button
+              type="button"
               className={`btn-quiet${showChapter ? " active" : ""}`}
               aria-pressed={showChapter}
               onClick={toggleChapter}
@@ -1058,6 +1124,7 @@ export function Reader({
           annotations={annotations}
           selectedAnnotationId={selectedAnnotationId}
           missing={doc.missing}
+          tightPages={tightPages}
           onPosition={onPosition}
           onMetrics={onMetrics}
           onPdfDoc={onPdfDoc}

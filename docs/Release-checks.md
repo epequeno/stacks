@@ -2,6 +2,23 @@
 
 [Implementation plan](Implementation-plan.md) · [Project home](Home.md)
 
+## M7 Reading shelf and tight page verification (2026-12-22)
+
+- **Backend:** schema v4 fresh/migration tests, shelf toggle/filter/detail API tests, 404 behavior
+  and idempotent membership; full backend suite plus fmt/Clippy checked.
+- **Frontend logic:** query filter round-trip for `shelf`; page spacing geometry and preference
+  parsing (default tight on, explicit off respected); TypeScript/build checked.
+- **Chromium fixture:** pinned/unpinned from list row, grid card, details drawer and reader toolbar;
+  Reading now nav filtered to starred books, ordered by Recently read, showed saved page/progress and
+  resumed the saved position. Verified empty-shelf and Browse all books states.
+- **Continuous tight pages:** measured 2px page gap and continuous scroll on Mathematics for Machine
+  Learning (47 pages, scroll height 86,246px vs 845px viewport); toggling roomy mode gave 20px gap
+  and `24px 28px 64px` padding while page 3 stayed at the same viewport top; toggling back restored
+  tight spacing; reload preserved tight preference and page 3. Verified 375px phone width with no
+  horizontal overflow.
+- **Not observed:** manual shelf ordering (intentionally sort-driven), missing-file restore while
+  pinned, and multiple browser windows racing shelf toggles.
+
 ## P8 Release gate
 
 These checks were completed for P8 on 2026-12-21 on the working tree following `11c774d`; see the verification record below. Run the relevant subset after each phase. Before release, repeat the integrated workflow from a fresh database and an upgraded pre-redesign database. Use a disposable database seeded with reading history and markers, not a copy of somebody's private library.

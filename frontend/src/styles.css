@@ -765,10 +765,60 @@ h1 {
 }
 
 .book-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-width: 0;
+}
+
+.shelf-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+
+.shelf-toggle:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.shelf-toggle.is-active {
+  color: var(--accent);
+}
+
+.shelf-toggle:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.shelf-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.card-shelf-toggle {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: 0 1px 3px var(--shadow);
+}
+
+.book-card .cover-link,
+.book-card .cover {
+  position: relative;
 }
 
 .book-card.is-selected .cover {
@@ -983,7 +1033,7 @@ h1 {
 
 .book-row {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 76px 86px 110px 90px 80px;
+  grid-template-columns: 44px minmax(0, 1fr) 76px 86px 110px 90px 110px;
   gap: 14px;
   align-items: center;
   padding: 10px 4px;
@@ -1049,6 +1099,19 @@ h1 {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   font-size: 12.5px;
+}
+
+.row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.drawer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .load-more {
@@ -2308,11 +2371,23 @@ h1 {
   outline: none;
 }
 
+.pdf-scroll.is-tight {
+  padding: 4px 12px 24px;
+}
+
 .pdf-pages {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 20px;
+}
+
+.pdf-pages.is-tight {
+  gap: 2px;
+}
+
+.pdf-pages.is-tight .pdf-page {
+  box-shadow: 0 0 0 1px var(--border);
 }
 
 .pdf-page {

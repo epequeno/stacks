@@ -100,10 +100,17 @@ given a running daemon and `BOOK_READER_URL` pointing at a reader route.
   ignored-files table so later scans stay hash-free.
 - Catalog with list/grid, URL-backed search, sort, unread/missing filters, subject tree, inspector
   timeline, activity feed and live SSE updates from the filesystem watcher and rescans.
+- **Reading now** shelf: click the star on any book card, list row, details drawer or reader toolbar
+  to pin/unpin it. The Reading now view shows starred books, sorted by Recent read by default, with
+  their saved page/progress; selecting a book resumes at the saved position. Shelf membership is
+  stored in SQLite against the document identity, so renames do not lose it.
 - Reader with continuous scroll, page input, keyboard navigation, Contents/TOC and internal PDF
   links, fit-width/fit-page/numeric zoom, restore of page/fractional offset/zoom, and local
-  highlights, short notes and bookmarks anchored in PDF coordinates. Nearest-page canvases are
-  rendered while page placeholders stay bounded in memory.
+  highlights, short notes and bookmarks anchored in PDF coordinates. **Tight pages** is on by
+  default: pages stack continuously with a 2px gap and minimal outer padding, reducing visual
+  separation at page breaks; toggle it in the toolbar to use the roomier sheet layout. The setting
+  is remembered locally and the reading position is anchored when toggled. Nearest-page canvases
+  are rendered while page placeholders stay bounded in memory.
 - Optional one-Obsidian-folder link per book. Chapter ranges come from the PDF outline or manual
   edits. Opening and creating are separate, explicitly confirmed `obsidian://` handoffs; Stacks
   does not scan or write the vault. Copy as Markdown creates a selected-highlight blockquote plus a
@@ -145,13 +152,13 @@ Phase A is curated and vision-first:
 
 ## Data and upgrades
 
-SQLite schema version is 3. Version 1/2 databases migrate automatically on startup, preserving
+SQLite schema version is 4. Version 1/2/3 databases migrate automatically on startup, preserving
 document identities, events, saved reading state, annotation text/colors/quads/anchors and
-bookmarks. A future/unsupported schema version fails startup without resetting or replacing the
-database. Back up the data folder before major upgrades.
+bookmarks; version 4 adds shelf membership. A future/unsupported schema version fails startup
+without resetting or replacing the database. Back up the data folder before major upgrades.
 
-Thumbnails are regenerable cache files. Reading state, book folders, chapter mappings and
-annotations live in the SQLite database and are never written into PDFs. There is no cloud sync,
+Thumbnails are regenerable cache files. Reading state, book folders, chapter mappings, annotations
+and Reading now shelf membership live in the SQLite database and are never written into PDFs. There is no cloud sync,
 no cloud-sync API use and no remote asset loading; fonts, PDF.js worker assets and covers are served
 by the loopback daemon.
 
@@ -163,6 +170,8 @@ by the loopback daemon.
   loopback `http://127.0.0.1`/`localhost` URLs only; use a running daemon for other URLs. It does not
   ship a bundled installer or menu bar. macOS/Windows desktop builds and mobile apps were not tested.
   There is no multi-user mode or cross-device/sync service.
+- Reading now is a single starred shelf; manual drag ordering is not implemented. The existing
+  sort options apply, and the sidebar link defaults it to Recently read.
 - No full-text PDF search. Catalog search covers titles, authors and paths. Ask Phase A uses only
   catalog metadata and chapter/outline titles, so content-specific questions can be under-informed;
   local PDF text extraction, OCR and FTS retrieval are deferred to Phase B.

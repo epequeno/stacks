@@ -41,6 +41,7 @@ pub struct DocumentSummary {
     pub last_opened_ms: Option<i64>,
     pub read_page: Option<i64>,
     pub has_thumb: bool,
+    pub shelved: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -76,6 +77,7 @@ pub struct DocumentDetail {
     pub annotation_counts: AnnotationCounts,
     pub last_opened_ms: Option<i64>,
     pub has_thumb: bool,
+    pub shelved: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]

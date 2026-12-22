@@ -87,16 +87,54 @@ function docProgress(doc: DocumentSummary): number | null {
   return Math.min(100, Math.max(0, (doc.read_page / doc.pages) * 100));
 }
 
+function ShelfToggle({
+  doc,
+  busy,
+  onToggleShelf,
+  className = "",
+}: {
+  doc: Pick<DocumentSummary, "id" | "title" | "path" | "shelved">;
+  busy: boolean;
+  onToggleShelf: (id: number, next: boolean) => void;
+  className?: string;
+}) {
+  const title = displayTitle(doc.title, doc.path);
+  const label = doc.shelved
+    ? `Remove ${title} from Reading now`
+    : `Add ${title} to Reading now`;
+  return (
+    <button
+      type="button"
+      className={`shelf-toggle${doc.shelved ? " is-active" : ""}${className ? ` ${className}` : ""}`}
+      aria-pressed={doc.shelved}
+      aria-label={label}
+      title={label}
+      disabled={busy}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onToggleShelf(doc.id, !doc.shelved);
+      }}
+    >
+      <Icon name="star" size={18} filled={doc.shelved} />
+    </button>
+  );
+}
+
 function BookCard({
   doc,
   selected,
+  shelfBusy,
   onDetails,
   onOpen,
+  onToggleShelf,
 }: {
   doc: DocumentSummary;
   selected: boolean;
+  shelfBusy: boolean;
   onDetails: DetailsHandler;
   onOpen: OpenHandler;
+  onToggleShelf: (id: number, next: boolean) => void;
 }) {
   const title = displayTitle(doc.title, doc.path);
   const progress = docProgress(doc);
@@ -106,6 +144,12 @@ function BookCard({
       aria-current={selected ? "true" : undefined}
       data-doc-id={doc.id}
     >
+      <ShelfToggle
+        doc={doc}
+        busy={shelfBusy}
+        onToggleShelf={onToggleShelf}
+        className="card-shelf-toggle"
+      />
       <Link
         to={`/read/${doc.id}`}
         className="cover-link"
@@ -163,13 +207,17 @@ function BookCard({
 function BookRow({
   doc,
   selected,
+  shelfBusy,
   onDetails,
   onOpen,
+  onToggleShelf,
 }: {
   doc: DocumentSummary;
   selected: boolean;
+  shelfBusy: boolean;
   onDetails: DetailsHandler;
   onOpen: OpenHandler;
+  onToggleShelf: (id: number, next: boolean) => void;
 }) {
   const title = displayTitle(doc.title, doc.path);
   return (
@@ -199,15 +247,22 @@ function BookRow({
       <div className="row-cell">
         {doc.read_page != null ? `p. ${doc.read_page}` : doc.missing ? "Missing" : "—"}
       </div>
-      <button
-        type="button"
-        className="link-button"
-        onClick={(e) => onDetails(doc.id, e.currentTarget)}
-        aria-expanded={selected}
-        aria-controls="book-details"
-      >
-        Details
-      </button>
+      <div className="row-actions">
+        <ShelfToggle
+          doc={doc}
+          busy={shelfBusy}
+          onToggleShelf={onToggleShelf}
+        />
+        <button
+          type="button"
+          className="link-button"
+          onClick={(e) => onDetails(doc.id, e.currentTarget)}
+          aria-expanded={selected}
+          aria-controls="book-details"
+        >
+          Details
+        </button>
+      </div>
     </div>
   );
 }
@@ -246,10 +301,14 @@ function restoreListAnchor(anchor: ListAnchor | null) {
 function DetailDrawer({
   id,
   refreshTick,
+  shelfBusy,
+  onToggleShelf,
   onClose,
 }: {
   id: number;
   refreshTick: number;
+  shelfBusy: boolean;
+  onToggleShelf: (id: number, next: boolean) => void;
   onClose: () => void;
 }) {
   const [doc, setDoc] = useState<DocumentDetail | null>(null);
@@ -319,15 +378,30 @@ function DetailDrawer({
             <div>
               <p className="drawer-author">{doc.author ?? "Unknown author"}</p>
               <p className="drawer-path">{doc.path}</p>
-              {action.kind === "missing" ? (
-                <button type="button" className="btn" disabled>
-                  {action.label}
-                </button>
-              ) : (
-                <Link to={`/read/${doc.id}`} className="btn">
-                  {action.label}
-                </Link>
-              )}
+              <div className="drawer-actions">
+                {action.kind === "missing" ? (
+                  <button type="button" className="btn" disabled>
+                    {action.label}
+                  </button>
+                ) : (
+                  <Link to={`/read/${doc.id}`} className="btn">
+                    {action.label}
+                  </Link>
+                )}
+                <ShelfToggle
+                  doc={doc}
+                  busy={shelfBusy}
+                  onToggleShelf={(docId, next) => {
+                    setDoc((current) =>
+                      current && current.id === docId
+                        ? { ...current, shelved: next }
+                        : current,
+                    );
+                    onToggleShelf(docId, next);
+                  }}
+                  className="drawer-shelf-toggle"
+                />
+              </div>
               {doc.missing && (
                 <p className="drawer-missing">
                   File is missing from disk. History and annotations are still available.
@@ -412,6 +486,7 @@ export function Library({ health }: { health: Health | null }) {
   const [error, setError] = useState<string | null>(null);
   const [syncTick, setSyncTick] = useState(0);
   const [inspectorTick, setInspectorTick] = useState(0);
+  const [shelfPending, setShelfPending] = useState<Set<number>>(() => new Set());
 
   const headingRef = useRef<HTMLHeadingElement>(null);
   const openerRef = useRef<HTMLButtonElement | null>(null);
@@ -635,6 +710,37 @@ export function Library({ health }: { health: Health | null }) {
     }
   };
 
+  const toggleShelf = useCallback(
+    async (docId: number, next: boolean) => {
+      setShelfPending((prev) => new Set(prev).add(docId));
+      setItems((prev) =>
+        prev
+          .map((doc) => (doc.id === docId ? { ...doc, shelved: next } : doc))
+          .filter((doc) => filter !== "shelf" || doc.shelved),
+      );
+      try {
+        await api.setShelf(docId, next);
+        setInspectorTick((n) => n + 1);
+      } catch (e) {
+        setError(errorMessage(e));
+        setSyncTick((n) => n + 1);
+        setInspectorTick((n) => n + 1);
+      } finally {
+        setShelfPending((prev) => {
+          const nextPending = new Set(prev);
+          nextPending.delete(docId);
+          return nextPending;
+        });
+      }
+    },
+    [filter],
+  );
+  const toggleShelfHandler = useCallback(
+    (docId: number, next: boolean) => {
+      void toggleShelf(docId, next);
+    },
+    [toggleShelf],
+  );
   const openDetails: DetailsHandler = useCallback(
     (id, opener) => {
       openerRef.current = opener;
@@ -669,12 +775,14 @@ export function Library({ health }: { health: Health | null }) {
         <section className="library-head">
         <div>
           <h1 ref={headingRef} tabIndex={-1}>
-            Library
+            {filter === "shelf" ? "Reading now" : "Library"}
           </h1>
           <p className="lede">
-            {health
-              ? `${health.counts.indexed} indexed PDFs${health.counts.missing ? `, ${health.counts.missing} missing` : ""} in ${booksLabel}`
-              : "Loading catalogue…"}
+            {filter === "shelf"
+              ? "Books you've starred for quick access. Open a cover or title to continue reading."
+              : health
+                ? `${health.counts.indexed} indexed PDFs${health.counts.missing ? `, ${health.counts.missing} missing` : ""} in ${booksLabel}`
+                : "Loading catalogue…"}
           </p>
         </div>
         {indexing && (
@@ -756,18 +864,22 @@ export function Library({ health }: { health: Health | null }) {
           <h2>
             {indexing
               ? "Indexing your books"
-              : hasFilters
-                ? "No matching books"
-                : "No books here yet"}
+              : filter === "shelf"
+                ? "Your Reading now shelf is empty"
+                : hasFilters
+                  ? "No matching books"
+                  : "No books here yet"}
           </h2>
           <p>
             {indexing
               ? "Walking the books folder and reading PDFs. This list updates when indexing finishes."
-              : filter !== "all"
-                ? "No books match this filter. Try switching back to all books."
-                : q || dir
-                  ? "Nothing matches that search or subject. Clear the filters to see everything."
-                  : "Drop PDFs into the books folder or point BOOK_READER_BOOKS_DIR at a library, then rescan."}
+              : filter === "shelf"
+                ? "Click the star on any book to add it here for quick access."
+                : filter !== "all"
+                  ? "No books match this filter. Try switching back to all books."
+                  : q || dir
+                    ? "Nothing matches that search or subject. Clear the filters to see everything."
+                    : "Drop PDFs into the books folder or point BOOK_READER_BOOKS_DIR at a library, then rescan."}
           </p>
           {hasFilters && (
             <button
@@ -777,7 +889,7 @@ export function Library({ health }: { health: Health | null }) {
                 updateParam({ q: null, dir: null, filter: "all", selected: null })
               }
             >
-              Clear filters
+              {filter === "shelf" ? "Browse all books" : "Clear filters"}
             </button>
           )}
         </section>
@@ -790,8 +902,10 @@ export function Library({ health }: { health: Health | null }) {
               key={doc.id}
               doc={doc}
               selected={selected === doc.id}
+              shelfBusy={shelfPending.has(doc.id)}
               onDetails={openDetails}
               onOpen={openDocument}
+              onToggleShelf={toggleShelfHandler}
             />
           ))}
         </div>
@@ -813,8 +927,10 @@ export function Library({ health }: { health: Health | null }) {
               key={doc.id}
               doc={doc}
               selected={selected === doc.id}
+              shelfBusy={shelfPending.has(doc.id)}
               onDetails={openDetails}
               onOpen={openDocument}
+              onToggleShelf={toggleShelfHandler}
             />
           ))}
         </div>
@@ -839,6 +955,8 @@ export function Library({ health }: { health: Health | null }) {
         <DetailDrawer
           id={selected}
           refreshTick={inspectorTick}
+          shelfBusy={shelfPending.has(selected)}
+          onToggleShelf={toggleShelfHandler}
           onClose={closeDetails}
         />
       )}

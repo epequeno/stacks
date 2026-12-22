@@ -77,6 +77,7 @@ export function CatalogShell({
   }, []);
 
   const allActive = onLibrary && query.filter === "all" && !query.dir;
+  const shelfActive = onLibrary && query.filter === "shelf";
   const unreadActive = onLibrary && query.filter === "unread";
   const missingActive = onLibrary && query.filter === "missing";
   const activityActive = route === "activity";
@@ -118,6 +119,21 @@ export function CatalogShell({
             <Icon name="book" size={17} />
             <span className="rail-label">All books</span>
             {health && <span className="rail-count">{health.counts.indexed}</span>}
+          </Link>
+          <Link
+            to={hrefFor({
+              filter: "shelf",
+              dir: null,
+              q: null,
+              sort: "recent_read",
+              selected: null,
+            })}
+            className={`rail-link${shelfActive ? " active" : ""}`}
+            aria-current={shelfActive ? "page" : undefined}
+            onClick={() => closeNav(false)}
+          >
+            <Icon name="star" size={17} filled={shelfActive} />
+            <span className="rail-label">Reading now</span>
           </Link>
           <Link
             to={hrefFor({ filter: "unread", selected: null })}

@@ -12,6 +12,13 @@ describe("parseLibraryQuery", () => {
     expect(parseLibraryQuery(new URLSearchParams())).toEqual(DEFAULT_LIBRARY_QUERY);
   });
 
+  it("accepts the shelf filter and round-trips it", () => {
+    const search = updateLibrarySearch(new URLSearchParams(), { filter: "shelf" });
+    expect(parseLibraryQuery(new URLSearchParams(search)).filter).toBe("shelf");
+    const cleared = updateLibrarySearch(new URLSearchParams(search), { filter: "all" });
+    expect(cleared).toBe("");
+  });
+
   it("falls back for unknown options and invalid document selections", () => {
     const qs = new URLSearchParams(
       "sort=bogus&filter=finished&view=cards&selected=not-a-number",

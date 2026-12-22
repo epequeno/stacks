@@ -80,6 +80,10 @@ CREATE TABLE IF NOT EXISTS chapter_notes (
   PRIMARY KEY (doc_id, first_page),
   UNIQUE (doc_id, filename)
 );
+CREATE TABLE IF NOT EXISTS shelf_items (
+  doc_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+  added_ms INTEGER NOT NULL
+);
 "#;
 
 pub struct Db {
@@ -206,6 +210,20 @@ fn migrate_v2_to_v3(conn: &mut Connection) -> Result<()> {
     Ok(())
 }
 
+const SHELF_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS shelf_items (
+  doc_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+  added_ms INTEGER NOT NULL
+);
+"#;
+
+fn migrate_v3_to_v4(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(SHELF_SCHEMA)?;
+    tx.commit()?;
+    Ok(())
+}
+
 fn row_to_doc(row: &rusqlite::Row<'_>) -> rusqlite::Result<DocRecord> {
     Ok(DocRecord {
         id: row.get(0)?,
@@ -246,19 +264,27 @@ impl Db {
         match version {
             0 => {
                 conn.execute_batch(SCHEMA)?;
-                conn.pragma_update(None, "user_version", 3)?;
+                conn.pragma_update(None, "user_version", 4)?;
             }
             1 => {
                 migrate_v1_to_v2(&mut conn)?;
                 conn.pragma_update(None, "user_version", 2)?;
                 migrate_v2_to_v3(&mut conn)?;
                 conn.pragma_update(None, "user_version", 3)?;
+                migrate_v3_to_v4(&mut conn)?;
+                conn.pragma_update(None, "user_version", 4)?;
             }
             2 => {
                 migrate_v2_to_v3(&mut conn)?;
                 conn.pragma_update(None, "user_version", 3)?;
+                migrate_v3_to_v4(&mut conn)?;
+                conn.pragma_update(None, "user_version", 4)?;
             }
-            3 => {}
+            3 => {
+                migrate_v3_to_v4(&mut conn)?;
+                conn.pragma_update(None, "user_version", 4)?;
+            }
+            4 => {}
             _ => return Err(rusqlite::Error::InvalidQuery),
         }
         Ok(Self {
@@ -782,7 +808,8 @@ impl Db {
             "SELECT d.id, d.hash, d.path, d.title, d.author, d.pages, d.size, d.mtime_ms, d.added_ms, d.missing_ms,
                     (SELECT MAX(ts_ms) FROM events e WHERE e.doc_id = d.id AND e.kind = 'opened') AS last_opened_ms,
                     (SELECT MAX(ts_ms) FROM events e WHERE e.doc_id = d.id AND e.kind IN ('opened','progress','finished')) AS last_read_ms,
-                    rs.page AS read_page
+                    rs.page AS read_page,
+                    EXISTS(SELECT 1 FROM shelf_items s WHERE s.doc_id = d.id) AS shelved
              FROM documents d LEFT JOIN reading_state rs ON rs.doc_id = d.id",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -801,6 +828,7 @@ impl Db {
                     last_opened_ms: r.get(10)?,
                     read_page: r.get(12)?,
                     has_thumb: false,
+                    shelved: r.get::<_, i64>(13)? != 0,
                 },
                 r.get::<_, Option<i64>>(11)?,
             ))
@@ -829,6 +857,7 @@ impl Db {
         match query.filter.as_str() {
             "missing" => items.retain(|(d, _)| d.missing),
             "unread" => items.retain(|(d, last_read)| d.read_page.is_none() && last_read.is_none()),
+            "shelf" => items.retain(|(d, _)| d.shelved),
             _ => {}
         }
         match query.sort.as_str() {
@@ -867,6 +896,29 @@ impl Db {
             .take(limit)
             .map(|(d, _)| d)
             .collect())
+    }
+
+    pub fn set_shelved(&self, doc_id: i64, shelved: bool, added_ms: i64) -> Result<Option<bool>> {
+        let conn = self.conn.lock().unwrap();
+        let exists: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM documents WHERE id = ?1",
+                params![doc_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if exists.is_none() {
+            return Ok(None);
+        }
+        if shelved {
+            conn.execute(
+                "INSERT OR IGNORE INTO shelf_items (doc_id, added_ms) VALUES (?1, ?2)",
+                params![doc_id, added_ms],
+            )?;
+        } else {
+            conn.execute("DELETE FROM shelf_items WHERE doc_id = ?1", params![doc_id])?;
+        }
+        Ok(Some(shelved))
     }
 
     pub fn dirs(&self) -> Result<Vec<DirCount>> {
@@ -909,6 +961,11 @@ impl Db {
             params![id],
             |r| r.get(0),
         )?;
+        let shelved: i64 = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM shelf_items WHERE doc_id = ?1)",
+            params![id],
+            |r| r.get(0),
+        )?;
         Ok(Some(DocumentDetail {
             id: d.id,
             hash: d.hash,
@@ -926,6 +983,7 @@ impl Db {
             annotation_counts,
             last_opened_ms,
             has_thumb: false,
+            shelved: shelved != 0,
         }))
     }
 }
@@ -1284,7 +1342,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
         drop(conn);
         let reopened = Db::open(&path).unwrap();
         assert!(reopened.annotation(10).unwrap().is_some());
@@ -1368,13 +1426,27 @@ mod tests {
         assert_eq!(bookmark.anchor_x, Some(0.0));
         assert_eq!(bookmark.anchor_y, Some(500.0));
         assert_eq!(db.book_folder(7).unwrap(), None);
+        assert_eq!(db.set_shelved(7, true, 99).unwrap(), Some(true));
+        assert!(
+            db.library(&LibraryQuery {
+                sort: "recent_modified".into(),
+                dir: None,
+                q: None,
+                filter: "shelf".into(),
+                limit: 10,
+                offset: 0,
+            })
+            .unwrap()
+            .iter()
+            .any(|item| item.id == 7 && item.shelved)
+        );
 
         drop(db);
         let conn = Connection::open(&path).unwrap();
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
     }
 
     #[test]
@@ -1388,7 +1460,7 @@ mod tests {
                  INSERT INTO documents (id, hash, path) VALUES (1, 'keep', 'keep.pdf');",
             )
             .unwrap();
-            conn.pragma_update(None, "user_version", 4).unwrap();
+            conn.pragma_update(None, "user_version", 5).unwrap();
         }
 
         assert!(Db::open(&path).is_err());
@@ -1397,7 +1469,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
         let kept: (String, String) = conn
             .query_row("SELECT hash, path FROM documents WHERE id = 1", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
@@ -1406,7 +1478,7 @@ mod tests {
         assert_eq!(kept, ("keep".into(), "keep.pdf".into()));
         let book_tables: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('book_folders', 'chapter_notes')",
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('book_folders', 'chapter_notes', 'shelf_items')",
                 [],
                 |r| r.get(0),
             )
@@ -1475,7 +1547,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
         drop(conn);
         let reopened = Db::open(&path).unwrap();
         assert_eq!(

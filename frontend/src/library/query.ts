@@ -26,7 +26,12 @@ const SORTS: Record<LibrarySort, true> = {
   title: true,
   added: true,
 };
-const FILTERS: Record<LibraryFilter, true> = { all: true, unread: true, missing: true };
+const FILTERS: Record<LibraryFilter, true> = {
+  all: true,
+  unread: true,
+  missing: true,
+  shelf: true,
+};
 const VIEWS: Record<LibraryView, true> = { list: true, grid: true };
 
 function isSort(value: string | null): value is LibrarySort {

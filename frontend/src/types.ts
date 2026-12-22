@@ -12,6 +12,7 @@ export interface DocumentSummary {
   last_opened_ms: number | null;
   read_page: number | null;
   has_thumb: boolean;
+  shelved: boolean;
 }
 
 export interface ReadingState {
@@ -44,6 +45,7 @@ export interface DocumentDetail {
   annotation_counts: AnnotationCounts;
   last_opened_ms: number | null;
   has_thumb: boolean;
+  shelved: boolean;
 }
 
 export interface EventRow {
@@ -106,7 +108,7 @@ export interface Health {
 }
 
 export type LibrarySort = "recent_modified" | "recent_read" | "title" | "added";
-export type LibraryFilter = "all" | "unread" | "missing";
+export type LibraryFilter = "all" | "unread" | "missing" | "shelf";
 
 export interface AiModel {
   id: string;
