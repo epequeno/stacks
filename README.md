@@ -58,6 +58,20 @@ Never point destructive tests at a configured library. Development and release c
 fixture under the ignored `backend/test-tmp/` with separate `books/`, `data/` and `cache/` folders
 and an unused port, then confirm `/api/health` reports that fixture before changing files.
 
+## Logs and troubleshooting
+
+The daemon writes structured tracing logs to stderr. `just backend-run` prints them in the
+terminal; `just desktop-run` writes them to `${TMPDIR:-/tmp}/stacks-backend-<port>.log`. The default
+level is `info`; use `RUST_LOG=book_reader=debug just backend-run` (or `RUST_LOG=debug`) for
+watcher and SSE detail.
+
+Startup logs paths, the port, whether an OpenRouter key is configured, the OpenRouter base URL and
+the default model, without logging the key. AI chat logs include the model, conversation id,
+message character count and image count (never prompt text or image data), `context_ms`, OpenRouter
+connect/first-token/error details, the completion/stopped/empty/error outcome, and message-save
+failures. The reader panel and `/ask` show request and stream errors in the UI, including empty
+responses or streams that end before completion.
+
 ## Desktop shell
 
 M5 provides a small Tauri 2 window that loads the Stacks daemon URL in the system WebKitGTK view.
@@ -150,8 +164,10 @@ Ask is curated and vision-first:
   SQLite FTS5 in the background (two workers; up to 2,000 pages, 50,000 characters per page and
   3,000,000 characters per document). Ask shows progress such as `Indexing PDF text: 6 of 25
   books ready.` and prefers prose passages over dense table-of-contents or bibliography pages when
-  selecting an excerpt. Outlines are extracted lazily with `pdftohtml` and cached under
-  `cache/outlines/<hash>.json`.
+  selecting an excerpt. Cached outlines under `cache/outlines/<hash>.json` are read without running
+  subprocesses; the focused reader book and the background text indexer populate missing caches
+  with `pdftohtml` one book at a time, so building chat context does not extract outlines for the
+  whole library.
 - Conversations are append-only JSONL files under `data/ai/conversations/<id>.jsonl`; uploaded
   images are stored under `data/ai/attachments/<id>/`. They stay local until deleted, and deleting a
   chat removes its attachment folder. Retrying a failed reply appends a new assistant entry; the
@@ -225,8 +241,7 @@ by the loopback daemon.
   update it in `backend/src/ai.rs` when model availability changes. An attached image is capped at
   10 MB and four images per message. The
   reader-side Ask AI panel attaches captured reader screenshots; use `/ask` for arbitrary image
-  files. Very large libraries may pause on the first question while missing outlines are extracted
-  and cached.
+  files.
 - Reader screenshots crop the rendered PDF.js page canvases only, not annotation/highlight DOM
   overlays, and need the target pages rendered in the viewport. Crossing a page break includes the
   white page gap; output is capped at 2400 px on the longest side and PNG uploads at 10 MB. The

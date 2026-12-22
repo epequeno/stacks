@@ -228,6 +228,7 @@ export function ReaderAskPanel({
     const tempAssistantId = `temp-assistant-${now}`;
     assistantIdRef.current = tempAssistantId;
     let gotMeta = false;
+    let settled = false;
     setComposerError(null);
     if (!retry) {
       setDraft("");
@@ -308,6 +309,7 @@ export function ReaderAskPanel({
               ),
             );
           } else if (event.type === "error") {
+            settled = true;
             const target = assistantIdRef.current;
             setMessages((previous) =>
               previous.map((message) =>
@@ -317,6 +319,7 @@ export function ReaderAskPanel({
               ),
             );
           } else if (event.type === "done") {
+            settled = true;
             const target = assistantIdRef.current;
             setMessages((previous) =>
               previous.map((message) =>
@@ -331,6 +334,20 @@ export function ReaderAskPanel({
           }
         },
       });
+      if (!settled && !controller.signal.aborted) {
+        const target = assistantIdRef.current;
+        setMessages((previous) =>
+          previous.map((message) =>
+            message.id === target
+              ? {
+                  ...message,
+                  status: "error",
+                  error: "The response stream ended before completion.",
+                }
+              : message,
+          ),
+        );
+      }
     } catch (error) {
       if (controller.signal.aborted) {
         const target = assistantIdRef.current;

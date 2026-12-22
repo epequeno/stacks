@@ -471,6 +471,7 @@ export function Ask({
       url: image.data_url,
     }));
     let gotMeta = false;
+    let settled = false;
     setComposerError(null);
     setAttachmentError(null);
     setModelMenuOpen(false);
@@ -595,6 +596,7 @@ export function Ask({
                 : previous,
             );
           } else if (event.type === "error") {
+            settled = true;
             const target = streamAssistantIdRef.current;
             setConversation((previous) =>
               previous
@@ -609,6 +611,7 @@ export function Ask({
                 : previous,
             );
           } else if (event.type === "done") {
+            settled = true;
             const target = streamAssistantIdRef.current;
             setConversation((previous) =>
               previous
@@ -628,6 +631,25 @@ export function Ask({
           }
         },
       });
+      if (!settled && !controller.signal.aborted) {
+        const target = streamAssistantIdRef.current;
+        setConversation((previous) =>
+          previous
+            ? {
+                ...previous,
+                messages: previous.messages.map((message) =>
+                  message.id === target
+                    ? {
+                        ...message,
+                        status: "error",
+                        error: "The response stream ended before completion.",
+                      }
+                    : message,
+                ),
+              }
+            : previous,
+        );
+      }
     } catch (error) {
       if (controller.signal.aborted) {
         const target = streamAssistantIdRef.current;

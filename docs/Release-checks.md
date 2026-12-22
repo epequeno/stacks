@@ -2,6 +2,38 @@
 
 [Implementation plan](Implementation-plan.md) · [Project home](Home.md)
 
+## AI chat latency, logging, and reader-panel dark theme verification (2026-12-22)
+
+- **Scope:** diagnose the unanswered real screenshot chat from local JSONL/cache timestamps;
+  verify cached-outline context behavior, dark-theme reader AI attachment rendering, and CLI
+  logging against a fixture backend and local mock OpenRouter SSE server. Local data and any running app were not modified.
+- **Root cause evidence:** the real conversation JSONL had the user message at 13:02:22 and the
+  assistant request created at 13:03:13 (51 seconds later), with the reply saved as `stopped` at
+  13:03:20; outline cache files in `~/.cache/book-reader/outlines` had 13:03 mtimes. The slow step was
+  lazy `pdftohtml` extraction for every document missing an outline during context construction.
+- **Fix verification:** regression test `library_context_never_extracts_outlines_for_non_focused_docs`
+  passed; non-focused documents only read cached outlines, the focused book extracts at most one
+  outline, and the background text indexer caches outlines. Fixture `context_ms` was 10 ms (first
+  screenshot chat) and 17 ms (second chat); reading the existing outline cache files via
+  shell took 175 ms.
+- **Tests:** backend 66 tests (33 library units, 7 AI integration, 13 API, 9 index, 4 text-index),
+  frontend 142 Vitest tests, desktop 8 tests; backend fmt/Clippy, frontend typecheck and production
+  build, desktop compile pass. Added an AI integration test asserting an empty OpenRouter stream
+  produces an error event and persisted assistant error instead of silent success.
+- **Dark theme:** Chromium with `prefers-color-scheme: dark`, 1440×900, captured a 420×220 reader
+  screenshot. Computed colors: pending card background `rgb(38, 50, 65)` with ink
+  `rgb(238, 243, 248)` and muted path `rgb(170, 184, 200)`; textarea `rgb(21, 28, 37)` with ink;
+  model select `rgb(38, 50, 65)` with ink. The attached screenshot and typed question were readable;
+  sending produced the mock answer `I can see the screenshot clearly.` and cleared the pending card.
+- **Logging/error UI:** startup log emitted paths, port, `openrouter_configured=true`, base URL and
+  default model without the key. Successful mock request logged request summary, `context_ms=10`,
+  OpenRouter starting/connected/first-token and completion with usage in 164 ms. With the mock
+  stopped, the panel displayed `Could not reach OpenRouter...` with Retry, and the daemon logged
+  `WARN ... OpenRouter request failed ... error=Request(...)` and `WARN ... AI chat finished with
+  error` in 19 ms.
+- **Not observed:** a live paid DeepSeek completion (key unset in this shell); a new full-library
+  chat request against the user's running instance.
+
 ## Default model and screenshot browser verification (2026-12-22)
 
 - **Scope:** default model API/UI and saved screenshot browser against a local fixture backend;

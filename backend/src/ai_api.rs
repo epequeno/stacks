@@ -1,5 +1,5 @@
 use std::convert::Infallible;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::extract::{Path as AxPath, State};
@@ -159,6 +159,43 @@ struct ChatRequest {
 async fn chat(
     State(state): State<AppState>,
     Json(request): Json<ChatRequest>,
+) -> Result<Response, AiApiError> {
+    let started = Instant::now();
+    tracing::info!(
+        model = %request.model,
+        conversation_id = ?request.conversation_id,
+        retry = request.retry,
+        message_chars = request
+            .message
+            .as_deref()
+            .map(|text| text.chars().count())
+            .unwrap_or(0),
+        images = request.images.len(),
+        doc_id = ?request.doc_id,
+        page = ?request.page,
+        selected_chars = request
+            .selected_text
+            .as_deref()
+            .map(|text| text.chars().count())
+            .unwrap_or(0),
+        "AI chat request received"
+    );
+    let result = chat_inner(state, request, started).await;
+    if let Err(error) = &result {
+        tracing::warn!(
+            status = error.status.as_u16(),
+            error = %error.message,
+            elapsed_ms = started.elapsed().as_millis(),
+            "AI chat request rejected"
+        );
+    }
+    result
+}
+
+async fn chat_inner(
+    state: AppState,
+    request: ChatRequest,
+    started: Instant,
 ) -> Result<Response, AiApiError> {
     let models = curated_models();
     let Some(model_info) = models.iter().find(|model| model.id == request.model) else {
@@ -321,6 +358,7 @@ async fn chat(
         (conversation_id, title, history, text, stored_images)
     };
 
+    let context_started = Instant::now();
     let context = {
         let db = state.db.clone();
         let cache = state.config.cache_dir.clone();
@@ -333,11 +371,19 @@ async fn chat(
         .await
         .map_err(|error| AiApiError::internal(error.to_string()))?
     };
+    let context_ms = context_started.elapsed().as_millis();
     let sources: Vec<AiSource> = context
         .candidates
         .iter()
         .map(|candidate| candidate.source.clone())
         .collect();
+    tracing::info!(
+        conversation_id = %conversation_id,
+        model = %request.model,
+        sources = sources.len(),
+        context_ms,
+        "AI context ready"
+    );
     let image_urls = state
         .ai
         .attachment_data_urls(&conversation_id, &current_images)
@@ -359,24 +405,57 @@ async fn chat(
     });
     tokio::spawn(async move {
         if tx.send(Ok(sse_event(meta))).await.is_err() {
+            tracing::info!(
+                conversation_id = %conversation_id,
+                model = %model,
+                "AI client disconnected before response stream started"
+            );
             return;
         }
         let mut answer = String::new();
         let mut usage: Option<Value> = None;
         let mut error: Option<String> = None;
         let mut client_gone = false;
+        let openrouter_started = Instant::now();
+        tracing::info!(
+            conversation_id = %conversation_id,
+            model = %model,
+            messages = messages.len(),
+            image_inputs = image_urls.len(),
+            "OpenRouter request starting"
+        );
 
         match task_state.ai.openrouter_chat(&model, &messages).await {
             Err(failure) => {
+                tracing::warn!(
+                    conversation_id = %conversation_id,
+                    model = %model,
+                    error = ?failure,
+                    elapsed_ms = openrouter_started.elapsed().as_millis(),
+                    "OpenRouter request failed"
+                );
                 error = Some(failure.user_message());
             }
             Ok(response) => {
+                tracing::info!(
+                    conversation_id = %conversation_id,
+                    model = %model,
+                    elapsed_ms = openrouter_started.elapsed().as_millis(),
+                    "OpenRouter stream connected"
+                );
                 let mut stream = response.bytes_stream();
                 let mut buffer = String::new();
+                let mut first_delta = false;
                 'chunks: while let Some(chunk) = stream.next().await {
                     let bytes = match chunk {
                         Ok(bytes) => bytes,
-                        Err(_) => {
+                        Err(chunk_error) => {
+                            tracing::warn!(
+                                conversation_id = %conversation_id,
+                                model = %model,
+                                error = %chunk_error,
+                                "OpenRouter stream read failed"
+                            );
                             error = Some("Connection to OpenRouter lost".into());
                             break;
                         }
@@ -387,6 +466,15 @@ async fn chat(
                         buffer.drain(..=position);
                         match parse_openrouter_sse_line(&line) {
                             OpenRouterEvent::Delta(text) => {
+                                if !first_delta {
+                                    first_delta = true;
+                                    tracing::info!(
+                                        conversation_id = %conversation_id,
+                                        model = %model,
+                                        elapsed_ms = openrouter_started.elapsed().as_millis(),
+                                        "OpenRouter first token received"
+                                    );
+                                }
                                 answer.push_str(&text);
                                 if tx
                                     .send(Ok(sse_event(json!({"type": "delta", "text": text}))))
@@ -400,6 +488,12 @@ async fn chat(
                             OpenRouterEvent::Done(Some(value)) => usage = Some(value),
                             OpenRouterEvent::Done(None) => break 'chunks,
                             OpenRouterEvent::Error(message) => {
+                                tracing::warn!(
+                                    conversation_id = %conversation_id,
+                                    model = %model,
+                                    error = %message,
+                                    "OpenRouter stream error event"
+                                );
                                 error = Some(message);
                                 break 'chunks;
                             }
@@ -423,6 +517,17 @@ async fn chat(
             }
         }
 
+        if !client_gone && error.is_none() && answer.trim().is_empty() {
+            tracing::warn!(
+                conversation_id = %conversation_id,
+                model = %model,
+                elapsed_ms = openrouter_started.elapsed().as_millis(),
+                "OpenRouter stream completed without text"
+            );
+            error = Some(
+                "OpenRouter returned an empty response. Try again or choose another model.".into(),
+            );
+        }
         let status = if client_gone {
             "stopped"
         } else if error.is_some() {
@@ -430,12 +535,13 @@ async fn chat(
         } else {
             "complete"
         };
+        let answer_chars = answer.chars().count();
         let assistant_message = StoredMessage {
             id: assistant_id,
             role: "assistant".into(),
             text: answer,
             images: Vec::new(),
-            model: Some(model),
+            model: Some(model.clone()),
             sources,
             status: Some(status.into()),
             error: error.clone(),
@@ -443,9 +549,41 @@ async fn chat(
             completed_ms: Some(now_ms()),
             usage: usage.clone(),
         };
-        let _ = task_state
+        if let Err(append_error) = task_state
             .ai
-            .append_message(&conversation_id, &assistant_message);
+            .append_message(&conversation_id, &assistant_message)
+        {
+            tracing::error!(
+                conversation_id = %conversation_id,
+                error = %append_error,
+                "Failed to persist assistant message"
+            );
+        }
+        match status {
+            "stopped" => tracing::info!(
+                conversation_id = %conversation_id,
+                model = %model,
+                answer_chars,
+                elapsed_ms = started.elapsed().as_millis(),
+                "AI chat stopped (client disconnected)"
+            ),
+            "error" => tracing::warn!(
+                conversation_id = %conversation_id,
+                model = %model,
+                answer_chars,
+                error = ?error,
+                elapsed_ms = started.elapsed().as_millis(),
+                "AI chat finished with error"
+            ),
+            _ => tracing::info!(
+                conversation_id = %conversation_id,
+                model = %model,
+                answer_chars,
+                elapsed_ms = started.elapsed().as_millis(),
+                usage = ?usage,
+                "AI chat completed"
+            ),
+        }
         if !client_gone {
             if let Some(message) = error {
                 let _ = tx

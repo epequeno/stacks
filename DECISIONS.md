@@ -2,6 +2,32 @@
 
 Deviations and choices not locked by `PLAN.md`. Append newest entries at the top.
 
+## AI chat latency, diagnostics, and reader-panel dark theme (2026-12-22)
+
+- **Unanswered screenshot chat root cause.** `build_library_context` ran `pdftohtml` lazily for every
+  document whose outline cache was missing on every chat request. A local conversation JSONL
+  showed the user message at 13:02:22 and the assistant request starting at 13:03:13 (51 seconds
+  later); outline cache files were written at 13:03. The assistant reply was saved with status
+  `stopped` after the client disconnected. Non-focused documents now read only cached outlines;
+  only the focused reader book extracts a single outline on demand, and the background text indexer
+  caches outlines after successful page extraction. A regression test asserts context building never
+  writes an outline cache for non-focused documents.
+- **Empty and truncated streams.** An OpenRouter stream that ends with no text now becomes an SSE
+  error and a persisted assistant error (`OpenRouter returned an empty response...`) instead of a
+  silent `complete` with blank output. Both `/ask` and the reader panel detect a stream that ends
+  without a `done` or `error` event and mark the assistant message as an error. OpenRouter failures
+  now surface the request error in the chat UI.
+- **CLI diagnostics.** The daemon logs structured `tracing` records to stderr: startup
+  configuration (paths, port, configured flag, base URL, default model, never the API key), AI
+  request summaries (model, conversation id, character/image counts, doc/page/selection counts,
+  never prompt text or image data), `context_ms`, OpenRouter request/connected/first-token/error
+  timings, completion/stopped/empty/error outcomes, and assistant message save failures.
+- **Dark theme reader panel.** The pending screenshot card, composer textarea and model select used
+  the `--paper` white token for backgrounds while text used dark-theme `--ink`, making attachment
+  captions and typed messages nearly invisible. They now use theme surface tokens; the composer
+  error banner has a bordered danger-tinted surface. Verified in Chromium with
+  `prefers-color-scheme: dark`, including a real screenshot capture and chat response.
+
 ## Next iteration: Catalog and chapter notes
 
 The [phased implementation plan](docs/Implementation-plan.md) follows the original M1–M4 handoff.

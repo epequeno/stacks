@@ -979,7 +979,15 @@ fn extract_outline(pdf_path: &Path) -> Vec<OutlineItem> {
     parse_pdftohtml_outline(&String::from_utf8_lossy(&output.stdout))
 }
 
-fn load_outline(cache_dir: &Path, hash: &str, pdf_path: &Path) -> Vec<OutlineItem> {
+fn read_cached_outline(cache_dir: &Path, hash: &str) -> Vec<OutlineItem> {
+    let cache_path = cache_dir.join("outlines").join(format!("{hash}.json"));
+    fs::read_to_string(&cache_path)
+        .ok()
+        .and_then(|contents| serde_json::from_str::<Vec<OutlineItem>>(&contents).ok())
+        .unwrap_or_default()
+}
+
+pub fn ensure_outline_cache(cache_dir: &Path, hash: &str, pdf_path: &Path) -> Vec<OutlineItem> {
     let cache_path = cache_dir.join("outlines").join(format!("{hash}.json"));
     if let Ok(contents) = fs::read_to_string(&cache_path)
         && let Ok(items) = serde_json::from_str::<Vec<OutlineItem>>(&contents)
@@ -1076,7 +1084,12 @@ fn build_library_context_with_focus(
             .path
             .rsplit_once('/')
             .map(|(dir, _)| dir.replace('/', " > "));
-        let mut outline = load_outline(cache_dir, &doc.hash, &books_dir.join(&doc.path));
+        let is_focus = focus_doc_id == Some(doc.id);
+        let mut outline = if is_focus {
+            ensure_outline_cache(cache_dir, &doc.hash, &books_dir.join(&doc.path))
+        } else {
+            read_cached_outline(cache_dir, &doc.hash)
+        };
         if outline.is_empty()
             && let Ok(Some(folder)) = db.book_folder(doc.id)
         {
@@ -1117,7 +1130,6 @@ fn build_library_context_with_focus(
             .map(|(_, item)| item)
             .or_else(|| outline.first());
         let read_page = reading.as_ref().map(|state| state.page);
-        let is_focus = focus_doc_id == Some(doc.id);
         let (page, chapter_title, excerpt) = if is_focus {
             let page = focus_page
                 .or(read_page)
@@ -1525,6 +1537,23 @@ mod tests {
         let toc = "Contents\n1 Stochastic gradient descent optimization . . . 4\n2 More optimization . . . 9\n3 Gradient methods . . . 12";
         let prose = "Chapter 3 Stochastic Gradient Descent. The main optimization algorithm in machine learning is stochastic gradient descent, which estimates gradients from minibatches.";
         assert!(passage_quality(prose, &tokens) > passage_quality(toc, &tokens));
+    }
+
+    #[test]
+    fn library_context_never_extracts_outlines_for_non_focused_docs() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let books = dir.path().join("books");
+        fs::create_dir_all(&books).unwrap();
+        fs::write(books.join("book.pdf"), b"not a real pdf").unwrap();
+        let db = Db::open_memory().unwrap();
+        let id = db
+            .insert_document("hash-no-outline", "book.pdf", 16, 1, 1)
+            .unwrap();
+        db.update_document_metadata(id, Some(1), Some("Book"), None)
+            .unwrap();
+        let _ = build_library_context(&db, &cache, &books, "optimization", 5);
+        assert!(!cache.join("outlines/hash-no-outline.json").exists());
     }
 
     #[test]

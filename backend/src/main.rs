@@ -49,7 +49,7 @@ async fn main() {
     }));
     let (tx, _) = broadcast::channel(512);
     let thumbs = ThumbManager::start(db.clone(), config.thumbs_dir(), tx.clone(), 4);
-    let text_index = TextIndexer::start(db.clone(), 2);
+    let text_index = TextIndexer::start(db.clone(), config.cache_dir.clone(), 2);
     let port = config.port;
     let books_dir = config.books_dir.clone();
     let frontend_dist = config.frontend_dist.clone();
@@ -66,7 +66,13 @@ async fn main() {
 
     tracing::info!(
         books_dir = %books_dir.display(),
+        data_dir = %state.config.data_dir.display(),
+        cache_dir = %state.config.cache_dir.display(),
+        screenshots_dir = %state.config.screenshots_dir.display(),
         frontend = ?frontend_dist,
+        openrouter_configured = state.ai.configured(),
+        openrouter_base_url = %state.ai.base_url,
+        default_model = %book_reader::ai::default_model(),
         "starting book-reader on 127.0.0.1:{port}"
     );
 

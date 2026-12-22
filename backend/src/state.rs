@@ -202,7 +202,7 @@ mod tests {
         let (tx, mut rx) = broadcast::channel(16);
         let thumbs =
             ThumbManager::start(db.clone(), config.cache_dir.join("thumbs"), tx.clone(), 1);
-        let text_index = TextIndexer::start(db.clone(), 1);
+        let text_index = TextIndexer::start(db.clone(), dir.path().join("cache"), 1);
         let state = AppState {
             config,
             db,

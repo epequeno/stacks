@@ -131,7 +131,7 @@ async fn invalid_pdf_is_recorded_as_failed_without_staying_pending() {
     let id = db
         .insert_document("hash-broken", "broken.pdf", 8, 1, 1)
         .unwrap();
-    let indexer = TextIndexer::start(db.clone(), 1);
+    let indexer = TextIndexer::start(db.clone(), dir.path().join("cache"), 1);
     indexer.enqueue_if_needed(id, "hash-broken", pdf_path.clone(), false);
 
     let mut state = None;
@@ -153,7 +153,7 @@ async fn invalid_pdf_is_recorded_as_failed_without_staying_pending() {
 
     // A new process (new manager) retries previously failed documents.
     write_test_pdf(&pdf_path, &["Recovered searchable text about gradients."]);
-    let indexer = TextIndexer::start(db.clone(), 1);
+    let indexer = TextIndexer::start(db.clone(), dir.path().join("cache"), 1);
     indexer.enqueue_if_needed(id, "hash-broken", pdf_path, false);
     let mut recovered = false;
     for _ in 0..80 {

@@ -41,7 +41,7 @@ async fn setup() -> TestEnv {
         openrouter_base_url: "http://127.0.0.1:1".into(),
     };
     let ai = AiService::new(&config);
-    let text_index = TextIndexer::start(db.clone(), 1);
+    let text_index = TextIndexer::start(db.clone(), root.path().join("cache"), 1);
     let state = AppState {
         config: Arc::new(config),
         db,

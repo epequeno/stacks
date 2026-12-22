@@ -2052,7 +2052,7 @@ h1 {
   padding: 6px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: var(--paper);
+  background: var(--surface-2);
 }
 
 .reader-ai-pending-item img {
@@ -2116,12 +2116,16 @@ h1 {
   padding: 8px 10px;
   border: 1px solid var(--border-strong);
   border-radius: 6px;
-  background: var(--paper);
+  background: var(--bg);
   color: var(--ink);
   font-family: inherit;
   font-size: 14px;
   line-height: 1.45;
   resize: vertical;
+}
+
+.reader-ai-composer textarea::placeholder {
+  color: var(--muted);
 }
 
 .reader-ai-composer textarea:focus {
@@ -2144,9 +2148,14 @@ h1 {
   padding: 3px 8px;
   border: 1px solid var(--border-strong);
   border-radius: 6px;
-  background: var(--paper);
+  background: var(--surface-2);
   color: var(--ink);
   font-size: 12.5px;
+}
+
+.reader-ai-model-select option {
+  background: var(--surface);
+  color: var(--ink);
 }
 
 .reader-ai-send {
@@ -2174,11 +2183,14 @@ h1 {
 }
 
 .reader-ai-composer-error {
-  margin: 0 12px;
-  padding: 6px 8px;
-  border-radius: 4px;
+  margin: 8px 12px 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
   color: var(--danger);
-  font-size: 12px;
+  font-size: 12.5px;
+  line-height: 1.4;
 }
 
 .reader-ai-setup {

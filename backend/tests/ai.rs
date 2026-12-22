@@ -52,7 +52,7 @@ async fn setup(api_key: Option<&str>, base_url: &str) -> TestEnv {
         openrouter_base_url: base_url.into(),
     };
     let ai = AiService::new(&config);
-    let text_index = TextIndexer::start(db.clone(), 1);
+    let text_index = TextIndexer::start(db.clone(), root.path().join("cache"), 1);
     let state = AppState {
         config: Arc::new(config),
         db,
@@ -747,6 +747,51 @@ async fn chat_uses_extracted_pdf_text_excerpts_and_index_status() {
             .as_str()
             .unwrap()
             .contains("Backpropagation computes gradients")
+    );
+    mock.abort();
+}
+
+#[tokio::test]
+async fn chat_reports_empty_openrouter_stream_instead_of_silent_success() {
+    let stream = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\ndata: {\"usage\":{\"total_tokens\":1}}\n\ndata: [DONE]\n\n";
+    let (base_url, _captured, mock) = spawn_mock(vec![MockResponse::Stream(stream.into())]).await;
+    let env = setup(Some("test-key"), &base_url).await;
+    seed_book(&env);
+    let (status, _, body) = send(
+        &env.app,
+        json_body(
+            "POST",
+            "/api/ai/chat",
+            json!({"model": "anthropic/claude-sonnet-4.5", "message": "hello"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let events = sse_events(&body);
+    let error = events
+        .iter()
+        .find(|event| event["type"] == "error")
+        .expect("error event");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("empty response")
+    );
+    let conversation_id =
+        events.iter().find(|event| event["type"] == "meta").unwrap()["conversation_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    let stored = env.state.ai.get_stored(&conversation_id).unwrap().unwrap();
+    let assistant = stored.messages.last().unwrap();
+    assert_eq!(assistant.status.as_deref(), Some("error"));
+    assert!(
+        assistant
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("empty response")
     );
     mock.abort();
 }

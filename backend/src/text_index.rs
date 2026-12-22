@@ -158,10 +158,11 @@ pub struct TextIndexer {
     failed: Arc<Mutex<HashSet<i64>>>,
     active: Arc<AtomicUsize>,
     db: Arc<Db>,
+    cache_dir: PathBuf,
 }
 
 impl TextIndexer {
-    pub fn start(db: Arc<Db>, count: usize) -> Self {
+    pub fn start(db: Arc<Db>, cache_dir: PathBuf, count: usize) -> Self {
         let (sender, receiver) = mpsc::unbounded_channel::<TextJob>();
         let manager = Self {
             sender,
@@ -169,6 +170,7 @@ impl TextIndexer {
             failed: Arc::new(Mutex::new(HashSet::new())),
             active: Arc::new(AtomicUsize::new(0)),
             db,
+            cache_dir,
         };
         let receiver = Arc::new(tokio::sync::Mutex::new(receiver));
         for _ in 0..count.max(1) {
@@ -252,7 +254,17 @@ impl TextIndexer {
             return Ok(false);
         }
         let path = job.abs_path.clone();
-        let joined = tokio::task::spawn_blocking(move || extract_pages_from_pdf(&path)).await;
+        let outline_path = path.clone();
+        let outline_hash = job.hash.clone();
+        let cache_dir = self.cache_dir.clone();
+        let joined = tokio::task::spawn_blocking(move || {
+            let extracted = extract_pages_from_pdf(&path);
+            if extracted.is_ok() {
+                let _ = crate::ai::ensure_outline_cache(&cache_dir, &outline_hash, &outline_path);
+            }
+            extracted
+        })
+        .await;
         let extracted = match joined {
             Ok(Ok(pages)) => pages,
             Ok(Err(error)) => {
