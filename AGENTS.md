@@ -14,7 +14,7 @@ in `DECISIONS.md` as you make them.
     in Chromium. Do not claim UI behavior you did not observe.
 - **Books root is input-only.** Never create, rename, modify, or chmod anything under the books directory.
   All tests use a temp fixture root via `BOOK_READER_BOOKS_DIR`. Only write inside the repository,
-  `$BOOK_READER_DATA_DIR`, and `$BOOK_READER_CACHE_DIR`.
+  `$BOOK_READER_DATA_DIR`, `$BOOK_READER_CACHE_DIR`, and the configured local screenshots folder.
 - **`just` for project automation.** Not Makefiles. Keep recipes in the root `justfile` and use them for build,
   test, lint, run, and dev workflows. Add a recipe when a command is needed repeatedly, and document it via
   `just --list`.
@@ -42,7 +42,10 @@ in `DECISIONS.md` as you make them.
   extracted on demand. Extract in background only when the key is configured; guard writes by
   current document hash and missing state; keep excerpts capped, citation sources
   page-deep-linkable, source excerpts optional/backward compatible in JSONL, and prompt text treated
-  as quoted data. No OCR or embedding retrieval yet; reader panel does not upload screenshots.
+  as quoted data. No OCR or embedding retrieval yet. Reader toolbar Screenshot mode crops rendered
+  PDF.js canvases into a PNG saved by `POST /api/screenshots` under the configured local screenshots
+  folder (default `./screenshots`); saved captures attach to reader Ask AI as `AiImageInput` images
+  and are shown as pending attachments with their saved path.
 - Desktop: Tauri 2 crate in `desktop/` loading the daemon URL in system WebKitGTK. The binary does not
   bundle or spawn the daemon; `desktop/run.sh` (used by `just desktop-run`) starts/stops a loopback
   daemon when needed. `BOOK_READER_URL` takes precedence over `BOOK_READER_PORT` (default 7766).
@@ -80,6 +83,7 @@ desktop/           Tauri 2 native shell crate (Linux WebKitGTK)
   non-blank PDF.js canvas rendering, text layer and zoom redraw against a running fixture daemon; it is not a
   substitute for reviewing the actual window when changing shell chrome or navigation.
 - Ask tests cover helper parsing, streaming SSE frames, citations, attachment validation, PDF text
-  splitting/extraction, FTS5 storage/retrieval, excerpt ranking and backend AI JSONL/stream/retry/error
-  behavior with a mock OpenRouter server. Use generated minimal PDFs in temp fixtures, not personal
-  library files. Do not put API keys in tests, logs, conversations or committed files.
+  splitting/extraction, FTS5 storage/retrieval, excerpt ranking, screenshot crop geometry/save/API,
+  and backend AI JSONL/stream/retry/error behavior with a mock OpenRouter server. Use generated
+  minimal PDFs in temp fixtures, not personal library files. Do not put API keys in tests, logs,
+  conversations or committed files, and never commit personal screenshots (`screenshots/` ignored).

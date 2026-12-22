@@ -20,7 +20,7 @@ backend-release:
 
 # Run backend daemon
 backend-run:
-  cd backend && cargo run
+  cd backend && BOOK_READER_SCREENSHOTS_DIR="${BOOK_READER_SCREENSHOTS_DIR:-{{justfile_directory()}}/screenshots}" cargo run
 
 # Install frontend dependencies
 frontend-install:
@@ -66,7 +66,7 @@ check-desktop:
 
 # Run backend against the configured books folder using the built frontend
 run: build
-    cd backend && cargo run --release
+    cd backend && BOOK_READER_SCREENSHOTS_DIR="${BOOK_READER_SCREENSHOTS_DIR:-{{justfile_directory()}}/screenshots}" cargo run --release
 
 # Format and lint backend
 check-backend:

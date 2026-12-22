@@ -192,6 +192,7 @@ mod tests {
             port: 0,
             data_dir: dir.path().join("data"),
             cache_dir: dir.path().join("cache"),
+            screenshots_dir: dir.path().join("screenshots"),
             frontend_dist: None,
             openrouter_api_key: None,
             openrouter_base_url: "http://127.0.0.1:1".into(),

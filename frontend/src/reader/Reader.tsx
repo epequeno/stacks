@@ -9,6 +9,7 @@ import type {
   Annotation,
   BookFolderMapping,
   DocumentDetail,
+  PendingScreenshot,
   ReadingState,
 } from "../types";
 import { ChapterPanel } from "../chapters/ChapterPanel";
@@ -99,6 +100,10 @@ export function Reader({
   const [savedState, setSavedState] = useState<ReadingState | null>(null);
   const [shelved, setShelved] = useState(false);
   const [shelfBusy, setShelfBusy] = useState(false);
+  const [captureMode, setCaptureMode] = useState(false);
+  const [captureBusy, setCaptureBusy] = useState(false);
+  const [pendingScreenshots, setPendingScreenshots] =
+    useState<PendingScreenshot[]>([]);
   const [tightPages, setTightPages] = useState(() => {
     try {
       return parseTightPagesPreference(window.localStorage.getItem(TIGHT_PAGES_STORAGE_KEY));
@@ -147,6 +152,7 @@ export function Reader({
     setResumeBusy(null);
     setCitationPageError(null);
     setSelectedPassage(null);
+    setCaptureMode(false);
     saver.deactivate();
     const load = async () => {
       await waitForPendingStateWrites();
@@ -746,6 +752,65 @@ export function Reader({
     showAiRef.current = showAi;
   }, [showAi]);
 
+  const toggleCapture = useCallback(() => {
+    if (captureBusy) return;
+    if (captureMode) {
+      setCaptureMode(false);
+      return;
+    }
+    viewerRef.current?.clearSelection();
+    setSelectedPassage(null);
+    setActionError(null);
+    setCaptureMode(true);
+  }, [captureBusy, captureMode]);
+
+  const handleScreenshotCapture = useCallback(
+    async (capture: { dataUrl: string; width: number; height: number; page: number }) => {
+      setCaptureMode(false);
+      const comma = capture.dataUrl.indexOf(",");
+      const dataBase64 = comma >= 0 ? capture.dataUrl.slice(comma + 1) : "";
+      if (!dataBase64) {
+        setActionError("Could not capture that area.");
+        return;
+      }
+      setCaptureBusy(true);
+      setActionError(null);
+      try {
+        const saved = await api.saveScreenshot({
+          doc_id: docId,
+          page: capture.page,
+          media_type: "image/png",
+          data_base64: dataBase64,
+        });
+        setPendingScreenshots((current) => [
+          ...current,
+          {
+            id: saved.filename,
+            name: saved.filename,
+            media_type: "image/png",
+            data_base64: dataBase64,
+            data_url: capture.dataUrl,
+            saved_path: saved.path,
+          },
+        ]);
+        if (!showAiRef.current) {
+          showAiRef.current = true;
+          setShowAi(true);
+          setShowNotes(false);
+          if (narrow) {
+            setShowToc(false);
+            setShowChapter(false);
+          }
+        }
+      } catch (error) {
+        setActionError(errorMessage(error));
+      } finally {
+        setCaptureBusy(false);
+      }
+    },
+    [docId, narrow],
+  );
+
   const onPdfSelectionChange = useCallback(
     (next: ReaderTextSelection | null) => {
       if (next) setSelectedPassage(next);
@@ -782,6 +847,13 @@ export function Reader({
     const onKey = (e: KeyboardEvent) => {
       if (isEditableTarget(e.target)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (captureMode) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setCaptureMode(false);
+        }
+        return;
+      }
       if (e.key === "Escape") {
         if (bookmarkOpen) setBookmarkOpen(false);
         else if (showAi) closeAi();
@@ -827,6 +899,9 @@ export function Reader({
         case "a":
           toggleAi();
           break;
+        case "s":
+          toggleCapture();
+          break;
         default:
           return;
       }
@@ -844,6 +919,8 @@ export function Reader({
     toggleNotes,
     toggleAi,
     closeAi,
+    toggleCapture,
+    captureMode,
     narrow,
     bookmarkOpen,
     showChapter,
@@ -1021,6 +1098,18 @@ export function Reader({
               onClick={toggleNotes}
             >
               Notes
+            </button>
+            <button
+              type="button"
+              className={`btn-quiet reader-capture-toggle${captureMode ? " active" : ""}`}
+              aria-pressed={captureMode}
+              aria-keyshortcuts="s"
+              disabled={captureBusy}
+              title="Drag over the page to capture a screenshot"
+              onClick={toggleCapture}
+            >
+              <Icon name="image" size={16} />
+              <span>{captureBusy ? "Saving…" : "Screenshot"}</span>
             </button>
             <button
               type="button"
@@ -1204,6 +1293,8 @@ export function Reader({
           selectedAnnotationId={selectedAnnotationId}
           missing={doc.missing}
           tightPages={tightPages}
+          captureMode={captureMode}
+          onCapture={(capture) => void handleScreenshotCapture(capture)}
           onPosition={onPosition}
           onMetrics={onMetrics}
           onPdfDoc={onPdfDoc}
@@ -1241,6 +1332,8 @@ export function Reader({
           page={currentPage}
           selection={selectedPassage}
           onClearSelection={clearPdfSelection}
+          pendingImages={pendingScreenshots}
+          onPendingImagesChange={setPendingScreenshots}
         />
       </div>
     </div>

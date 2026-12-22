@@ -6,6 +6,7 @@ export interface SseEventMap {
   thumb: { doc_id: number };
   activity: ActivityEvent;
   indexing: { active: boolean; error?: string };
+  shelf: { count: number };
 }
 
 type SseHandlers = { [K in keyof SseEventMap]?: (data: SseEventMap[K]) => void };
@@ -14,7 +15,7 @@ export interface SseOptions {
   onReconnect?: () => void;
 }
 
-const EVENT_NAMES: (keyof SseEventMap)[] = ["doc", "thumb", "activity", "indexing"];
+const EVENT_NAMES: (keyof SseEventMap)[] = ["doc", "thumb", "activity", "indexing", "shelf"];
 
 export function useSse(handlers: SseHandlers, options: SseOptions = {}) {
   const ref = useRef(handlers);

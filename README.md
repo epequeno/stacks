@@ -37,6 +37,7 @@ Defaults:
 | Books folder | `~/Books` | `BOOK_READER_BOOKS_DIR` |
 | Data folder / SQLite database | `~/.local/share/book-reader/library.db` | `BOOK_READER_DATA_DIR` |
 | Cache folder / thumbnails | `~/.cache/book-reader/thumbs` | `BOOK_READER_CACHE_DIR` |
+| Screenshots folder | `./screenshots` (repo root under `just`/desktop launch) | `BOOK_READER_SCREENSHOTS_DIR` |
 | Loopback port | `7766` | `BOOK_READER_PORT` |
 | Built SPA directory | `frontend/dist` | `BOOK_READER_FRONTEND_DIST` |
 
@@ -167,8 +168,19 @@ additional sources.
 The panel supports streaming answers, Markdown/KaTeX, copy, stop, retry, curated model selection,
 source links into the reader, and per-book chat restoration from browser local storage (with **New
 chat** to clear it). It uses the same JSONL conversations and endpoint as `/ask`, so panel chats
-also appear in the Ask history. Image/screenshot attachments remain available on the full `/ask`
-page.
+also appear in the Ask history. Captured reader screenshots attach directly in the panel; arbitrary
+file uploads remain available on the full `/ask` page.
+
+### Screenshot capture
+
+In the reader, click **Screenshot** in the toolbar (or press `s`) and drag a rectangle over the
+rendered PDF area. Releasing the drag crops the selected region from the visible PDF.js page
+canvases into a PNG, saves it to the local `screenshots/` folder (or `BOOK_READER_SCREENSHOTS_DIR`),
+and opens Ask AI with the screenshot attached and its saved path shown. You can add a question and
+send it; the image is sent to OpenRouter as an image input and stored as a conversation attachment
+in `data/ai/attachments`, while the original PNG stays in the screenshots folder. Press `Esc` or
+click Screenshot again to cancel capture mode. Screenshots name themselves from the book title,
+page and timestamp; the output is white-backed and capped at 2400 px on its longest side.
 
 ## Data and upgrades
 
@@ -204,9 +216,15 @@ by the loopback daemon.
   matching catalog, outline and PDF excerpt context are sent to the selected OpenRouter model. The
   model list is a static curated three-model set; update it in `backend/src/ai.rs` when model
   availability changes. An attached image is capped at 10 MB and four images per message. The
-  reader-side Ask AI panel is text/page-context focused; use `/ask` for screenshot attachments.
-  Very large libraries may pause on the first question while missing outlines are extracted and
-  cached.
+  reader-side Ask AI panel attaches captured reader screenshots; use `/ask` for arbitrary image
+  files. Very large libraries may pause on the first question while missing outlines are extracted
+  and cached.
+- Reader screenshots crop the rendered PDF.js page canvases only, not annotation/highlight DOM
+  overlays, and need the target pages rendered in the viewport. Crossing a page break includes the
+  white page gap; output is capped at 2400 px on the longest side and PNG uploads at 10 MB. The
+  default `./screenshots` folder is relative to the daemon working directory (`just` and the
+  desktop launcher set it to the repository root `screenshots/`); set `BOOK_READER_SCREENSHOTS_DIR`
+  to choose another local folder. The folder is git-ignored.
 - Obsidian support is limited to folder-link metadata, chapter mapping and `obsidian://` open/new
   URI handoff plus Markdown copy. Stacks cannot confirm whether Obsidian opened or created a file,
   cannot read or sync long-form notes, and does not overwrite or append files. If no URI handler is

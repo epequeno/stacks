@@ -40,6 +40,16 @@ export default function App() {
         else if (!data.active) setRescanError(null);
         scheduleHealthRefresh();
       },
+      shelf: (data) => {
+        setHealth((current) =>
+          current
+            ? {
+                ...current,
+                counts: { ...current.counts, shelf: data.count },
+              }
+            : current,
+        );
+      },
     },
     { onReconnect: scheduleHealthRefresh },
   );

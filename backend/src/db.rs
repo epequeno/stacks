@@ -839,6 +839,11 @@ impl Db {
         Ok(counts)
     }
 
+    pub fn shelf_count(&self) -> Result<i64> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row("SELECT COUNT(*) FROM shelf_items", [], |row| row.get(0))
+    }
+
     pub fn counts(&self) -> Result<(i64, i64, i64)> {
         let conn = self.conn.lock().unwrap();
         let documents: i64 = conn.query_row("SELECT COUNT(*) FROM documents", [], |r| r.get(0))?;

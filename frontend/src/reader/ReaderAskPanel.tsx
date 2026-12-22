@@ -12,7 +12,7 @@ import { streamChat } from "../ask/stream";
 import { Icon } from "../catalog/Icon";
 import { errorMessage } from "../format";
 import { Link } from "../router";
-import type { AiMessage, AiStatus } from "../types";
+import type { AiMessage, AiStatus, PendingScreenshot } from "../types";
 import { copyText } from "./clipboard";
 import {
   readerContextLabel,
@@ -28,6 +28,8 @@ interface ReaderAskPanelProps {
   page: number;
   selection: ReaderTextSelection | null;
   onClearSelection: () => void;
+  pendingImages: PendingScreenshot[];
+  onPendingImagesChange: (images: PendingScreenshot[]) => void;
 }
 
 function shortExcerpt(text: string, max = 180): string {
@@ -49,6 +51,8 @@ export function ReaderAskPanel({
   page,
   selection,
   onClearSelection,
+  pendingImages,
+  onPendingImagesChange,
 }: ReaderAskPanelProps) {
   const [status, setStatus] = useState<AiStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
@@ -174,7 +178,12 @@ export function ReaderAskPanel({
     setComposerError(null);
     setCopiedId(null);
     persistConversation(null);
+    onPendingImagesChange([]);
     window.setTimeout(() => textareaRef.current?.focus(), 0);
+  };
+
+  const removePendingImage = (id: string) => {
+    onPendingImagesChange(pendingImages.filter((image) => image.id !== id));
   };
 
   const copyMessage = async (message: AiMessage) => {
@@ -191,25 +200,39 @@ export function ReaderAskPanel({
   const send = async (retry = false) => {
     if (streaming || !configured || !modelId) return;
     const text = draft.trim();
-    if (!retry && !text) return;
+    const pendingSnapshot = pendingImages;
+    if (!retry && !text && pendingSnapshot.length === 0) return;
     if (retry && !conversationId) return;
     const payload = {
       conversation_id: conversationId,
       model: modelId,
-      ...(retry ? { retry: true } : { message: text }),
+      ...(retry
+        ? { retry: true }
+        : {
+            message: text,
+            images: pendingSnapshot.map((image) => ({
+              media_type: image.media_type,
+              data_base64: image.data_base64,
+              filename: image.name,
+            })),
+          }),
       doc_id: docId,
       page: focus.page,
       ...(focus.selected_text ? { selected_text: focus.selected_text } : {}),
     };
     const previousMessages = messages;
     const previousDraft = draft;
+    const previousImages = pendingImages;
     const now = Date.now();
     const tempUserId = `temp-user-${now}`;
     const tempAssistantId = `temp-assistant-${now}`;
     assistantIdRef.current = tempAssistantId;
     let gotMeta = false;
     setComposerError(null);
-    if (!retry) setDraft("");
+    if (!retry) {
+      setDraft("");
+      onPendingImagesChange([]);
+    }
     setMessages((previous) => {
       let base = previous;
       if (
@@ -230,6 +253,12 @@ export function ReaderAskPanel({
                 id: tempUserId,
                 role: "user" as const,
                 text,
+                images: pendingSnapshot.map((image) => ({
+                  id: image.id,
+                  name: image.name,
+                  media_type: image.media_type,
+                  url: image.data_url,
+                })),
                 created_ms: now,
               },
             ]),
@@ -313,6 +342,7 @@ export function ReaderAskPanel({
       } else if (!gotMeta) {
         setMessages(previousMessages);
         if (!retry) setDraft(previousDraft);
+        if (!retry) onPendingImagesChange(previousImages);
         setComposerError(errorMessage(error));
       } else {
         const target = assistantIdRef.current;
@@ -337,7 +367,11 @@ export function ReaderAskPanel({
     }
   };
 
-  const canSend = configured && !streaming && !!modelId && draft.trim().length > 0;
+  const canSend =
+    configured &&
+    !streaming &&
+    !!modelId &&
+    (draft.trim().length > 0 || pendingImages.length > 0);
   const lastAssistantIndex = (() => {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       if (messages[index].role === "assistant") return index;
@@ -462,7 +496,14 @@ export function ReaderAskPanel({
                 return (
                   <div className="reader-ai-user" key={message.id}>
                     <span className="reader-ai-role">You</span>
-                    <p>{message.text}</p>
+                    {message.images && message.images.length > 0 && (
+                      <div className="reader-ai-user-images">
+                        {message.images.map((image) => (
+                          <img key={image.id} src={image.url} alt={image.name} />
+                        ))}
+                      </div>
+                    )}
+                    {message.text && <p>{message.text}</p>}
                   </div>
                 );
               }
@@ -574,6 +615,31 @@ export function ReaderAskPanel({
           )}
 
           <div className="reader-ai-composer">
+            {pendingImages.length > 0 && (
+              <div className="reader-ai-pending">
+                {pendingImages.map((image) => (
+                  <figure className="reader-ai-pending-item" key={image.id}>
+                    <img src={image.data_url} alt={image.name} />
+                    <figcaption>
+                      <span className="reader-ai-pending-name">{image.name}</span>
+                      {image.saved_path && (
+                        <span className="reader-ai-saved-path">
+                          Saved to {image.saved_path}
+                        </span>
+                      )}
+                    </figcaption>
+                    <button
+                      type="button"
+                      className="reader-ai-remove-image"
+                      aria-label={`Remove ${image.name}`}
+                      onClick={() => removePendingImage(image.id)}
+                    >
+                      <Icon name="close" size={14} />
+                    </button>
+                  </figure>
+                ))}
+              </div>
+            )}
             <textarea
               ref={textareaRef}
               rows={2}
@@ -584,7 +650,11 @@ export function ReaderAskPanel({
               }}
               onKeyDown={onComposerKeyDown}
               placeholder={
-                selection ? "Ask about this passage…" : `Ask about page ${page}…`
+                pendingImages.length > 0
+                  ? "Ask about this screenshot…"
+                  : selection
+                    ? "Ask about this passage…"
+                    : `Ask about page ${page}…`
               }
               aria-label="Ask AI about this book"
               disabled={!configured}

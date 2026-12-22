@@ -19,6 +19,13 @@ import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { api } from "../api";
 import type { Annotation, Quad } from "../types";
 import { HIGHLIGHT_COLORS } from "./annotations";
+import {
+  buildCaptureLayout,
+  MIN_CAPTURE_SIZE,
+  rectFromPoints,
+  type CaptureCanvasSource,
+  type CapturePoint,
+} from "./capture";
 import { copyText } from "./clipboard";
 import {
   clamp,
@@ -91,6 +98,13 @@ export interface PdfViewerProps {
   selectedAnnotationId: number | null;
   missing?: boolean;
   tightPages: boolean;
+  captureMode?: boolean;
+  onCapture?: (capture: {
+    dataUrl: string;
+    width: number;
+    height: number;
+    page: number;
+  }) => void;
   onPosition(page: number, offset: number): void;
   onMetrics(fitWidth: number, fitPage: number): void;
   onPdfDoc(doc: PDFDocumentProxy): void;
@@ -377,6 +391,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     selectedAnnotationId,
     missing = false,
     tightPages,
+    captureMode = false,
+    onCapture,
     onPosition,
     onMetrics,
     onPdfDoc,
@@ -406,6 +422,11 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const currentRef = useRef({ page: initialPage, offset: initialOffset });
   const lastReportedRef = useRef({ page: 0, offset: -1 });
   const rafRef = useRef<number | null>(null);
+  const captureLayerRef = useRef<HTMLDivElement | null>(null);
+  const [captureDrag, setCaptureDrag] = useState<{
+    start: CapturePoint;
+    current: CapturePoint;
+  } | null>(null);
   const lastScaleRef = useRef<number | null>(null);
   const lastTightRef = useRef<boolean | null>(null);
   const spacing = pageSpacing(tightPages);
@@ -421,6 +442,123 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       selection ? { page: selection.page, text: selection.text } : null,
     );
   }, [selection, onSelectionChange]);
+
+  useEffect(() => {
+    if (!captureMode) setCaptureDrag(null);
+  }, [captureMode]);
+
+  const captureLocalPoint = (
+    event: React.PointerEvent<HTMLDivElement>,
+  ): CapturePoint => {
+    const layer = captureLayerRef.current;
+    if (!layer) return { x: 0, y: 0 };
+    const rect = layer.getBoundingClientRect();
+    return {
+      x: clamp(event.clientX - rect.left, 0, rect.width),
+      y: clamp(event.clientY - rect.top, 0, rect.height),
+    };
+  };
+
+  const onCaptureDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const point = captureLocalPoint(event);
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setCaptureDrag({ start: point, current: point });
+  };
+
+  const onCaptureMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!captureDrag) return;
+    event.preventDefault();
+    setCaptureDrag({ ...captureDrag, current: captureLocalPoint(event) });
+  };
+
+  const onCaptureUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!captureDrag) return;
+    event.preventDefault();
+    const selection = rectFromPoints(captureDrag.start, captureLocalPoint(event));
+    setCaptureDrag(null);
+    const layer = captureLayerRef.current;
+    const scroller = scrollRef.current;
+    if (!layer || !scroller) return;
+    if (selection.width < MIN_CAPTURE_SIZE || selection.height < MIN_CAPTURE_SIZE) {
+      return;
+    }
+    const layerRect = layer.getBoundingClientRect();
+    const selectionClient = {
+      left: layerRect.left + selection.left,
+      top: layerRect.top + selection.top,
+      width: selection.width,
+      height: selection.height,
+    };
+    const canvases = new Map<number, HTMLCanvasElement>();
+    const sources: CaptureCanvasSource[] = [];
+    scroller
+      .querySelectorAll<HTMLCanvasElement>(".pdf-page canvas.page-canvas")
+      .forEach((canvas) => {
+        const pageEl = canvas.closest<HTMLElement>(".pdf-page");
+        const page = Number(pageEl?.dataset.page);
+        if (!pageEl || !Number.isFinite(page)) return;
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        const right = rect.left + rect.width;
+        const bottom = rect.top + rect.height;
+        if (
+          right <= selectionClient.left ||
+          rect.left >= selectionClient.left + selectionClient.width ||
+          bottom <= selectionClient.top ||
+          rect.top >= selectionClient.top + selectionClient.height
+        ) {
+          return;
+        }
+        canvases.set(page, canvas);
+        sources.push({
+          page,
+          rect: {
+            left: rect.left,
+            top: rect.top,
+            width: rect.width,
+            height: rect.height,
+          },
+          width: canvas.width,
+          height: canvas.height,
+        });
+      });
+    const layout = buildCaptureLayout(
+      selectionClient,
+      sources,
+      window.devicePixelRatio || 1,
+    );
+    if (!layout) return;
+    const output = document.createElement("canvas");
+    output.width = layout.width;
+    output.height = layout.height;
+    const context = output.getContext("2d");
+    if (!context) return;
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, layout.width, layout.height);
+    for (const draw of layout.draws) {
+      const canvas = canvases.get(draw.page);
+      if (!canvas) continue;
+      context.drawImage(
+        canvas,
+        draw.sx,
+        draw.sy,
+        draw.sw,
+        draw.sh,
+        draw.dx,
+        draw.dy,
+        draw.dw,
+        draw.dh,
+      );
+    }
+    onCapture?.({
+      dataUrl: output.toDataURL("image/png"),
+      width: layout.width,
+      height: layout.height,
+      page: layout.page,
+    });
+  };
 
   useLayoutEffect(() => {
     if (!selection) {
@@ -773,14 +911,19 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     [numPages],
   );
 
+  const captureRect = captureDrag
+    ? rectFromPoints(captureDrag.start, captureDrag.current)
+    : null;
+
   return (
-    <div
-      ref={scrollRef}
-      className={`pdf-scroll${tightPages ? " is-tight" : ""}`}
-      onScroll={onScroll}
-      tabIndex={0}
-      aria-label="PDF pages"
-    >
+    <div className="pdf-viewport">
+      <div
+        ref={scrollRef}
+        className={`pdf-scroll${tightPages ? " is-tight" : ""}`}
+        onScroll={onScroll}
+        tabIndex={0}
+        aria-label="PDF pages"
+      >
       {error && (
         <div className="pdf-error-state" role="alert">
           <h2>{missing ? "This PDF file is missing" : "Could not display this PDF"}</h2>
@@ -870,6 +1013,32 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
               {copied ? "Copied" : "Copy text"}
             </button>
           </div>
+        </div>
+      )}
+      </div>
+      {captureMode && (
+        <div
+          ref={captureLayerRef}
+          className="pdf-capture-layer"
+          onPointerDown={onCaptureDown}
+          onPointerMove={onCaptureMove}
+          onPointerUp={onCaptureUp}
+          onPointerCancel={() => setCaptureDrag(null)}
+        >
+          {captureRect &&
+            captureRect.width > 0 &&
+            captureRect.height > 0 && (
+              <div
+                className="pdf-capture-box"
+                style={{
+                  left: `${captureRect.left}px`,
+                  top: `${captureRect.top}px`,
+                  width: `${captureRect.width}px`,
+                  height: `${captureRect.height}px`,
+                }}
+              />
+            )}
+          <div className="pdf-capture-hint">Drag to capture a screenshot · Esc to cancel</div>
         </div>
       )}
     </div>

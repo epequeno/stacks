@@ -103,7 +103,7 @@ export interface Health {
   ok: boolean;
   books_dir: string;
   port: number;
-  counts: { documents: number; indexed: number; missing: number };
+  counts: { documents: number; indexed: number; missing: number; shelf: number };
   indexing: boolean;
 }
 
@@ -184,6 +184,25 @@ export interface AiImageInput {
   media_type: string;
   data_base64: string;
   filename?: string;
+}
+
+export interface SavedScreenshot {
+  filename: string;
+  path: string;
+  url: string;
+  doc_id: number | null;
+  page: number | null;
+  bytes: number;
+  created_ms: number;
+}
+
+export interface PendingScreenshot {
+  id: string;
+  name: string;
+  media_type: string;
+  data_base64: string;
+  data_url: string;
+  saved_path?: string;
 }
 
 export interface AiChatRequest {

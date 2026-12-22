@@ -8,7 +8,7 @@ use axum::extract::{OriginalUri, Path as AxPath, Query, State};
 use axum::http::header::{
     ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE,
 };
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::sse::{Event, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post, put};
@@ -20,6 +20,8 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
 use tokio_stream::wrappers::{BroadcastStream, IntervalStream};
 use tokio_util::io::ReaderStream;
 
+use crate::ai::{AiImageInput, decode_image};
+use crate::db::display_title;
 use crate::model::{
     AnnotationPatch, BookFolderMapping, DocumentDetail, LibraryQuery, ReadingState,
     validate_book_folder_mapping,
@@ -72,6 +74,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/events", get(global_events))
         .route("/events/stream", get(events_stream))
         .route("/rescan", post(rescan))
+        .route("/screenshots", post(save_screenshot))
+        .route("/screenshots/{name}", get(get_screenshot))
         .route("/docs/by-hash/{hash}", get(doc_by_hash))
         .route("/docs/{id}", get(doc_detail))
         .route("/docs/{id}/events", get(doc_events))
@@ -109,6 +113,7 @@ async fn api_not_found() -> ApiError {
 
 async fn health(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let (documents, indexed, missing) = state.db.counts()?;
+    let shelf = state.db.shelf_count()?;
     Ok(Json(json!({
         "ok": true,
         "books_dir": state.config.books_dir.to_string_lossy(),
@@ -117,6 +122,7 @@ async fn health(State(state): State<AppState>) -> Result<Json<Value>, ApiError> 
             "documents": documents,
             "indexed": indexed,
             "missing": missing,
+            "shelf": shelf,
         },
         "indexing": state.indexing.load(std::sync::atomic::Ordering::SeqCst),
     })))
@@ -167,7 +173,11 @@ async fn add_shelf(
     AxPath(id): AxPath<i64>,
 ) -> Result<Json<Value>, ApiError> {
     match state.db.set_shelved(id, true, now_ms())? {
-        Some(_) => Ok(Json(serde_json::json!({ "shelved": true }))),
+        Some(_) => {
+            let count = state.db.shelf_count()?;
+            state.broadcast("shelf", json!({ "count": count }));
+            Ok(Json(json!({ "shelved": true, "shelf_count": count })))
+        }
         None => Err(ApiError::not_found("document not found")),
     }
 }
@@ -177,9 +187,88 @@ async fn remove_shelf(
     AxPath(id): AxPath<i64>,
 ) -> Result<Json<Value>, ApiError> {
     match state.db.set_shelved(id, false, now_ms())? {
-        Some(_) => Ok(Json(serde_json::json!({ "shelved": false }))),
+        Some(_) => {
+            let count = state.db.shelf_count()?;
+            state.broadcast("shelf", json!({ "count": count }));
+            Ok(Json(json!({ "shelved": false, "shelf_count": count })))
+        }
         None => Err(ApiError::not_found("document not found")),
     }
+}
+
+#[derive(Deserialize)]
+struct ScreenshotRequest {
+    doc_id: Option<i64>,
+    page: Option<i64>,
+    media_type: String,
+    data_base64: String,
+}
+
+async fn save_screenshot(
+    State(state): State<AppState>,
+    Json(request): Json<ScreenshotRequest>,
+) -> Result<Json<Value>, ApiError> {
+    if request.media_type != "image/png" {
+        return Err(ApiError::bad_request("screenshots must be PNG"));
+    }
+    if request.page.is_some() && request.doc_id.is_none() {
+        return Err(ApiError::bad_request(
+            "doc_id is required when page is provided",
+        ));
+    }
+    if request.page.is_some_and(|page| page < 1) {
+        return Err(ApiError::bad_request("page must be positive"));
+    }
+    let title = match request.doc_id {
+        Some(doc_id) => {
+            let Some(doc) = state.db.document(doc_id)? else {
+                return Err(ApiError::not_found("document not found"));
+            };
+            if request
+                .page
+                .is_some_and(|page| doc.pages.is_some_and(|pages| page > pages))
+            {
+                return Err(ApiError::bad_request("page is out of range"));
+            }
+            display_title(&doc.title, &doc.path)
+        }
+        None => "screenshot".into(),
+    };
+    let (bytes, ext) = decode_image(&AiImageInput {
+        media_type: request.media_type,
+        data_base64: request.data_base64,
+        filename: None,
+    })
+    .map_err(ApiError::bad_request)?;
+    if ext != "png" {
+        return Err(ApiError::bad_request("screenshots must be PNG"));
+    }
+    let record = crate::screenshots::save_png(
+        &state.config.screenshots_dir,
+        &title,
+        request.doc_id,
+        request.page,
+        &bytes,
+        now_ms(),
+    )
+    .map_err(ApiError::internal)?;
+    Ok(Json(serde_json::to_value(record).unwrap()))
+}
+
+async fn get_screenshot(
+    State(state): State<AppState>,
+    AxPath(name): AxPath<String>,
+) -> Result<Response, ApiError> {
+    if !crate::screenshots::valid_screenshot_filename(&name) {
+        return Err(ApiError::not_found("screenshot not found"));
+    }
+    let path = state.config.screenshots_dir.join(&name);
+    let bytes = std::fs::read(&path).map_err(|_| ApiError::not_found("screenshot not found"))?;
+    let mut response = Response::new(Body::from(bytes));
+    response
+        .headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("image/png"));
+    Ok(response)
 }
 
 async fn dirs(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {

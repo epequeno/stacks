@@ -14,6 +14,7 @@ use book_reader::state::AppState;
 use book_reader::text_index::TextIndexer;
 use book_reader::thumbs::ThumbManager;
 use http_body_util::BodyExt;
+use serde_json::json;
 use tower::ServiceExt;
 
 struct TestEnv {
@@ -34,6 +35,7 @@ async fn setup() -> TestEnv {
         port: 0,
         data_dir: root.path().join("data"),
         cache_dir: root.path().join("cache"),
+        screenshots_dir: root.path().join("screenshots"),
         frontend_dist: None,
         openrouter_api_key: None,
         openrouter_base_url: "http://127.0.0.1:1".into(),
@@ -1244,6 +1246,122 @@ async fn spa_fallback_serves_index_for_client_routes() {
 }
 
 #[tokio::test]
+async fn screenshots_save_to_local_folder_and_are_served() {
+    const TINY_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let env = setup().await;
+    let id = env
+        .state
+        .db
+        .insert_document("hash-shot", "ml/book.pdf", 100, 1, 1)
+        .unwrap();
+    env.state
+        .db
+        .update_document_metadata(id, Some(10), Some("Optimization Notes"), None)
+        .unwrap();
+    let (status, _, body) = send(
+        &env.app,
+        json_body(
+            "POST",
+            "/api/screenshots",
+            json!({
+                "doc_id": id,
+                "page": 2,
+                "media_type": "image/png",
+                "data_base64": TINY_PNG
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let record: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let filename = record["filename"].as_str().unwrap();
+    assert!(filename.starts_with("optimization-notes-p002-"));
+    assert!(filename.ends_with(".png"));
+    assert_eq!(record["doc_id"], id);
+    assert_eq!(record["page"], 2);
+    assert_eq!(record["bytes"], 68);
+    let saved_path = env.state.config.screenshots_dir.join(filename);
+    assert!(saved_path.is_file());
+    assert_eq!(fs::read(&saved_path).unwrap(), {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD
+            .decode(TINY_PNG)
+            .unwrap()
+    });
+    assert_eq!(record["url"], format!("/api/screenshots/{filename}"));
+
+    let (status, headers, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/screenshots/{filename}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers.get(header::CONTENT_TYPE).unwrap().to_str().unwrap(),
+        "image/png"
+    );
+    assert!(!body.is_empty());
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .uri("/api/screenshots/missing.png")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _, _) = send(
+        &env.app,
+        json_body(
+            "POST",
+            "/api/screenshots",
+            json!({
+                "doc_id": id,
+                "page": 2,
+                "media_type": "image/jpeg",
+                "data_base64": TINY_PNG
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _, _) = send(
+        &env.app,
+        json_body(
+            "POST",
+            "/api/screenshots",
+            json!({
+                "doc_id": id,
+                "page": 11,
+                "media_type": "image/png",
+                "data_base64": TINY_PNG
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _, _) = send(
+        &env.app,
+        json_body(
+            "POST",
+            "/api/screenshots",
+            json!({
+                "doc_id": 9999,
+                "page": 1,
+                "media_type": "image/png",
+                "data_base64": TINY_PNG
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn shelf_pin_filter_detail_and_removal() {
     let env = setup().await;
     let a = env
@@ -1269,6 +1387,17 @@ async fn shelf_pin_filter_detail_and_removal() {
     assert_eq!(status, StatusCode::OK);
     let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(value["shelved"], true);
+    assert_eq!(value["shelf_count"], 1);
+    let (_, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri("/api/health")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    let health: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(health["counts"]["shelf"], 1);
 
     let (status, _, body) = send(
         &env.app,
@@ -1326,6 +1455,7 @@ async fn shelf_pin_filter_detail_and_removal() {
     assert_eq!(status, StatusCode::OK);
     let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(value["shelved"], false);
+    assert_eq!(value["shelf_count"], 0);
 
     let (status, _, body) = send(
         &env.app,

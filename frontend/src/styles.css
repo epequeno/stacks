@@ -1605,7 +1605,8 @@ h1 {
   display: none;
 }
 
-.reader-ai-toggle {
+.reader-ai-toggle,
+.reader-capture-toggle {
   gap: 6px;
 }
 
@@ -1759,6 +1760,22 @@ h1 {
 .reader-ai-role {
   color: var(--muted);
   font-size: 12px;
+}
+
+.reader-ai-user-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.reader-ai-user-images img {
+  max-width: 100%;
+  max-height: 180px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--paper);
+  object-fit: contain;
 }
 
 .reader-ai-user p {
@@ -1944,6 +1961,78 @@ h1 {
   padding: 10px 12px 12px;
   border-top: 1px solid var(--border);
   background: var(--surface);
+}
+
+.reader-ai-pending {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reader-ai-pending-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--paper);
+}
+
+.reader-ai-pending-item img {
+  flex: none;
+  width: 72px;
+  height: 54px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--surface);
+  object-fit: contain;
+}
+
+.reader-ai-pending-item figcaption {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding-right: 22px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.reader-ai-pending-name {
+  overflow: hidden;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader-ai-saved-path {
+  color: var(--muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.reader-ai-remove-image {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.reader-ai-remove-image:hover {
+  background: var(--surface-2);
+  color: var(--ink);
 }
 
 .reader-ai-composer textarea {
@@ -2809,6 +2898,47 @@ h1 {
 }
 
 /* PDF viewport */
+.pdf-viewport {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.pdf-capture-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  cursor: crosshair;
+  touch-action: none;
+  overflow: hidden;
+}
+
+.pdf-capture-box {
+  position: absolute;
+  border: 1.5px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  box-shadow: 0 0 0 9999px color-mix(in srgb, var(--ink) 32%, transparent);
+  pointer-events: none;
+}
+
+.pdf-capture-hint {
+  position: absolute;
+  left: 50%;
+  top: 12px;
+  z-index: 1;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+  white-space: nowrap;
+  box-shadow: 0 4px 16px var(--shadow);
+  pointer-events: none;
+}
 
 .pdf-scroll {
   flex: 1;

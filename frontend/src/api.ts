@@ -14,6 +14,7 @@ import type {
   LibraryFilter,
   LibrarySort,
   ReadingState,
+  SavedScreenshot,
 } from "./types";
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -109,6 +110,13 @@ export const api = {
     request<{ shelved: boolean }>(`/api/docs/${id}/shelf`, {
       method: shelved ? "PUT" : "DELETE",
     }),
+  saveScreenshot: (body: {
+    doc_id: number;
+    page: number;
+    media_type: string;
+    data_base64: string;
+  }) =>
+    request<SavedScreenshot>("/api/screenshots", jsonInit("POST", body)),
 
   annotations: (id: number, opts?: ApiOptions) =>
     request<Annotation[]>(

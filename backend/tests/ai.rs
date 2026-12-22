@@ -46,6 +46,7 @@ async fn setup(api_key: Option<&str>, base_url: &str) -> TestEnv {
         port: 0,
         data_dir: root.path().join("data"),
         cache_dir: root.path().join("cache"),
+        screenshots_dir: root.path().join("screenshots"),
         frontend_dist: None,
         openrouter_api_key: api_key.map(str::to_string),
         openrouter_base_url: base_url.into(),

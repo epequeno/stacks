@@ -2,6 +2,31 @@
 
 [Implementation plan](Implementation-plan.md) · [Project home](Home.md)
 
+## Shelf sidebar and screenshot capture verification (2026-12-22)
+
+- **Scope:** live Reading now sidebar count/star against a local fixture backend, and reader drag
+  screenshot capture saved to a local folder + attached through the reader Ask AI panel using a
+  local mock OpenRouter SSE server; live paid OpenRouter not run.
+- **Tests:** backend 63 tests (31 library units, 6 AI integration, 13 API, 9 index, 4 text-index),
+  frontend 142 Vitest tests (including 5 screenshot crop geometry tests and reader focus helpers),
+  desktop 8 tests; backend fmt/Clippy, frontend typecheck and production build pass.
+- **Chrome fixture:** fixture backend at port 7806 with `BOOK_READER_SCREENSHOTS_DIR` under
+  `backend/test-tmp/c2/screenshots`; Sra *Optimization for Machine Learning* page 49 rendered.
+- **Shelf:** sidebar Reading now showed count `0` and outline star (`fill="none"`); clicking a book
+  star changed it live via SSE to count `1` with filled star (`fill="currentColor"`); clicking again
+  returned to count `0` outline star. `/api/health` `counts.shelf` and PUT/DELETE `shelf_count`
+  are covered by the API test.
+- **Capture/share:** clicked Screenshot, dragged viewport pointer area, confirmed capture layer
+  closed and Ask AI opened with one pending thumbnail, filename
+  `sra-nowozin-wright-optimization-for-machine-learning-2011-p049-*.png`, saved path shown, and a
+  valid 525×238 RGBA PNG (25,186 bytes) on disk. Sent `What is in this screenshot?`; mock OpenRouter
+  captured user content `text` + `image_url` (data URL), panel rendered the image and cited KaTeX
+  answer; reader reload restored the conversation attachment from
+  `/api/ai/conversations/.../attachments/...` (image loaded at 525×238); Esc cancelled capture
+  mode. API tests cover PNG save, local file contents, served URL, invalid media/page/doc errors.
+- **Not observed:** capture at phone width, cross-page marquee in browser (covered by pure geometry
+  tests), annotation overlay inclusion (explicitly excluded), live paid OpenRouter.
+
 ## M6 Phase C reader-side Ask AI verification (2026-12-22)
 
 - **Scope:** right-side reader AI panel against a local mock OpenRouter SSE server; live OpenRouter

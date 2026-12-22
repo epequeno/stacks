@@ -7,6 +7,7 @@ pub struct Config {
     pub port: u16,
     pub data_dir: PathBuf,
     pub cache_dir: PathBuf,
+    pub screenshots_dir: PathBuf,
     pub frontend_dist: Option<PathBuf>,
     pub openrouter_api_key: Option<String>,
     pub openrouter_base_url: String,
@@ -53,6 +54,10 @@ impl Config {
                     .join("book-reader")
             });
 
+        let screenshots_dir = env::var("BOOK_READER_SCREENSHOTS_DIR")
+            .map(|v| expand_home(&v))
+            .unwrap_or_else(|_| PathBuf::from("screenshots"));
+
         let frontend_dist = match env::var("BOOK_READER_FRONTEND_DIST") {
             Ok(v) => Some(expand_home(&v)),
             Err(_) => {
@@ -76,6 +81,7 @@ impl Config {
             port,
             data_dir,
             cache_dir,
+            screenshots_dir,
             frontend_dist,
             openrouter_api_key,
             openrouter_base_url,

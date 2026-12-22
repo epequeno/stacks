@@ -132,8 +132,13 @@ export function CatalogShell({
             aria-current={shelfActive ? "page" : undefined}
             onClick={() => closeNav(false)}
           >
-            <Icon name="star" size={17} filled={shelfActive} />
+            <Icon
+              name="star"
+              size={17}
+              filled={health ? health.counts.shelf > 0 : false}
+            />
             <span className="rail-label">Reading now</span>
+            {health && <span className="rail-count">{health.counts.shelf}</span>}
           </Link>
           <Link
             to={hrefFor({ filter: "unread", selected: null })}

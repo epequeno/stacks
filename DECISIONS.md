@@ -46,6 +46,32 @@ Open `docs/` as the project Obsidian vault. It is not the user's reading vault o
 
 ## Implementation notes
 
+- **Reading-now sidebar live state + screenshot capture and AI attachment (2026-12-22).**
+  `/api/health` counts now include `shelf` (`Db::shelf_count`); shelf PUT/DELETE return
+  `shelf_count` and broadcast an SSE `shelf { count }` frame. The app updates health from that frame
+  and the sidebar Reading now link renders a filled star whenever the count is non-zero and always
+  shows the numeric count (0 included). Browser checked 0/outline → 1/filled → 0/outline without
+  reload.
+- **Screenshots.** `Config` adds `screenshots_dir` with `BOOK_READER_SCREENSHOTS_DIR` override and
+  default `./screenshots` resolved against the daemon working directory; `just backend-run`/`run`
+  and `desktop/run.sh` default it to the repository root `screenshots/`, the folder is git-ignored,
+  and the systemd unit documents the override. `POST /api/screenshots` validates PNG/media type,
+  page/doc invariants, decodes with the existing 10 MB image decoder, sanitizes a title slug,
+  includes page/timestamp, avoids filename collisions, writes the PNG, and returns
+  `{filename,path,url,doc_id,page,bytes,created_ms}`; `GET /api/screenshots/{name}` serves only
+  validated filenames from that folder. The reader toolbar has a **Screenshot** toggle (`s`
+  shortcut, `Esc` cancels) that overlays the PDF viewport; pointer drag draws a marquee and crops
+  the intersection of visible `.pdf-page canvas.page-canvas` elements using pure geometry in
+  `reader/capture.ts` (device-pixel scale up to 2, output capped at 2400 px, white background,
+  multi-page gaps composited). Annotation DOM overlays are not captured. After save the PNG is added
+  as a pending `PendingScreenshot` and the reader Ask AI panel opens with thumbnail, filename and
+  saved path; sending includes the existing `AiImageInput` images payload, clears pending on send
+  and restores draft/images if the request fails before meta, and the panel renders optimistic and
+  reloaded conversation attachment thumbnails. Verified in Chromium with a mock OpenRouter server:
+  drag produced a 525×238 PNG (25,186 bytes) in the fixture screenshots folder; panel preview showed
+  the saved path; send captured a user message with `text` + `image_url` parts; answer included
+  KaTeX and page-49 source; reader reload restored the attachment URL and 525×238 image; Esc
+  cancelled capture mode. No live paid OpenRouter call was run.
 - **M6 Phase C: reader-side Ask AI panel (2026-12-22).** The reader toolbar gains an **Ask AI**
   toggle (`a` shortcut) opening a right-side panel that shares the right slot with Notes and becomes
   an overlay on ≤900px screens. The panel stays mounted (hidden when closed) so its thread survives
