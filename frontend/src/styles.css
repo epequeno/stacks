@@ -1592,6 +1592,455 @@ h1 {
   border-left: 1px solid var(--border);
 }
 
+.reader-ai-panel {
+  width: 360px;
+  padding: 0;
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.reader-ai-panel[hidden] {
+  display: none;
+}
+
+.reader-ai-toggle {
+  gap: 6px;
+}
+
+.reader-ai-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 14px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.reader-ai-head-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.reader-ai-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.reader-ai-book {
+  max-width: 200px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.reader-ai-head-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.reader-ai-head-actions .btn-quiet {
+  min-height: 28px;
+  padding: 4px 7px;
+  font-size: 12.5px;
+}
+
+.reader-ai-context {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 55%, var(--surface));
+}
+
+.reader-ai-context-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.reader-ai-context-label {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.reader-ai-use-page {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.reader-ai-selection {
+  margin: 8px 0 0;
+  padding: 1px 0 1px 10px;
+  border-left: 2px solid var(--border-strong);
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.reader-ai-thread {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.reader-ai-status-note {
+  margin: 0;
+  padding: 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.reader-ai-empty {
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.reader-ai-empty p {
+  margin: 0 0 12px;
+}
+
+.reader-ai-hints {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reader-ai-hint {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: left;
+}
+
+.reader-ai-hint:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+
+.reader-ai-user {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.reader-ai-role {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.reader-ai-user p {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.reader-ai-assistant {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.reader-ai-byline {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.reader-ai-model {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.reader-ai-time {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.reader-ai-panel .ask-markdown {
+  max-width: none;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.reader-ai-panel .ask-markdown p {
+  margin: 0 0 10px;
+}
+
+.reader-ai-panel .ask-markdown h1,
+.reader-ai-panel .ask-markdown h2,
+.reader-ai-panel .ask-markdown h3 {
+  margin: 16px 0 8px;
+}
+
+.reader-ai-panel .ask-markdown h1 {
+  font-size: 20px;
+}
+
+.reader-ai-panel .ask-markdown h2 {
+  font-size: 18px;
+}
+
+.reader-ai-panel .ask-markdown h3 {
+  font-size: 16px;
+}
+
+.reader-ai-panel .ask-markdown ul,
+.reader-ai-panel .ask-markdown ol {
+  margin: 0 0 10px;
+  padding-left: 20px;
+}
+
+.reader-ai-panel .ask-markdown blockquote {
+  margin-bottom: 10px;
+  padding-left: 10px;
+}
+
+.reader-ai-panel .ask-markdown pre {
+  margin-bottom: 10px;
+  padding: 10px;
+}
+
+.reader-ai-panel .ask-markdown .katex-display {
+  margin: 10px 0;
+}
+
+.reader-ai-thinking {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.reader-ai-actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 2px;
+}
+
+.reader-ai-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.reader-ai-actions button:hover {
+  color: var(--ink);
+}
+
+.reader-ai-error,
+.reader-ai-stopped {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--rail);
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.reader-ai-error {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.reader-ai-inline-action {
+  flex: none;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.reader-ai-sources {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 2px;
+}
+
+.reader-ai-source-link {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  color: var(--accent);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.reader-ai-source-link:hover {
+  color: var(--ink);
+}
+
+.reader-ai-source-number {
+  flex: none;
+  font-weight: 600;
+}
+
+.reader-ai-source-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader-ai-source-page {
+  flex: none;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.reader-ai-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.reader-ai-composer textarea {
+  width: 100%;
+  min-height: 64px;
+  max-height: 160px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.reader-ai-composer textarea:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.reader-ai-composer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.reader-ai-model-select {
+  flex: 1;
+  min-width: 0;
+  max-width: 220px;
+  min-height: 30px;
+  padding: 3px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.reader-ai-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.reader-ai-send:disabled {
+  opacity: 0.45;
+}
+
+.reader-ai-send.is-stop {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.reader-ai-composer-error {
+  margin: 0 12px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.reader-ai-setup {
+  padding: 16px 14px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.reader-ai-setup p {
+  margin: 0 0 10px;
+}
+
+.reader-ai-setup code {
+  display: block;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--rail);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 .panel-head {
   display: flex;
   align-items: center;
@@ -2664,6 +3113,15 @@ h1 {
     left: auto;
     right: 8px;
     border: 1px solid var(--border);
+  }
+
+  .reader-ai-panel {
+    left: auto;
+    right: 8px;
+    width: min(380px, calc(100vw - 16px));
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 8px;
   }
 
   .catalog-layout {

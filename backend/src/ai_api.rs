@@ -16,9 +16,9 @@ use tokio_stream::wrappers::ReceiverStream;
 use uuid::Uuid;
 
 use crate::ai::{
-    AiImageInput, AiSource, MAX_IMAGES, OpenRouterEvent, StoredMessage, build_library_context,
-    build_openrouter_messages, conversation_title, curated_models, decode_image, now_ms,
-    parse_openrouter_sse_line,
+    AiImageInput, AiSource, MAX_IMAGES, OpenRouterEvent, ReaderFocus, StoredMessage,
+    build_library_context, build_openrouter_messages, build_reader_context, conversation_title,
+    curated_models, decode_image, now_ms, parse_openrouter_sse_line,
 };
 use crate::state::AppState;
 
@@ -148,6 +148,12 @@ struct ChatRequest {
     images: Vec<AiImageInput>,
     #[serde(default)]
     retry: bool,
+    #[serde(default)]
+    doc_id: Option<i64>,
+    #[serde(default)]
+    page: Option<i64>,
+    #[serde(default)]
+    selected_text: Option<String>,
 }
 
 async fn chat(
@@ -163,6 +169,47 @@ async fn chat(
             StatusCode::SERVICE_UNAVAILABLE,
             "OpenRouter API key is not configured. Set BOOK_READER_OPENROUTER_API_KEY and restart Stacks.",
         ));
+    };
+    let selected_text = request
+        .selected_text
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty());
+    if selected_text
+        .as_ref()
+        .is_some_and(|text| text.chars().count() > 12_000)
+    {
+        return Err(AiApiError::bad_request("selected text is too long"));
+    }
+    if request.page.is_some() && request.doc_id.is_none() {
+        return Err(AiApiError::bad_request(
+            "doc_id is required when page is provided",
+        ));
+    }
+    if request.page.is_some_and(|page| page < 1) {
+        return Err(AiApiError::bad_request("page must be positive"));
+    }
+    let reader_focus = match request.doc_id {
+        Some(doc_id) => {
+            let Some(doc) = state
+                .db
+                .document(doc_id)
+                .map_err(|error| AiApiError::internal(error.to_string()))?
+            else {
+                return Err(AiApiError::not_found("document not found"));
+            };
+            if request
+                .page
+                .is_some_and(|page| doc.pages.is_some_and(|pages| page > pages))
+            {
+                return Err(AiApiError::bad_request("page is out of range"));
+            }
+            Some(ReaderFocus {
+                doc_id,
+                page: request.page,
+                selected_text: selected_text.clone(),
+            })
+        }
+        None => None,
     };
 
     let (conversation_id, title, history, current_text, current_images) = if request.retry {
@@ -279,9 +326,12 @@ async fn chat(
         let cache = state.config.cache_dir.clone();
         let books = state.config.books_dir.clone();
         let query = current_text.clone();
-        tokio::task::spawn_blocking(move || build_library_context(&db, &cache, &books, &query, 10))
-            .await
-            .map_err(|error| AiApiError::internal(error.to_string()))?
+        tokio::task::spawn_blocking(move || match reader_focus {
+            Some(focus) => build_reader_context(&db, &cache, &books, &query, 10, focus),
+            None => build_library_context(&db, &cache, &books, &query, 10),
+        })
+        .await
+        .map_err(|error| AiApiError::internal(error.to_string()))?
     };
     let sources: Vec<AiSource> = context
         .candidates

@@ -34,6 +34,8 @@ import {
   TIGHT_PAGES_STORAGE_KEY,
   parseTightPagesPreference,
 } from "./pageSpacing";
+import { ReaderAskPanel } from "./ReaderAskPanel";
+import type { ReaderTextSelection } from "./readerAsk";
 import { ReadingStateSaver, waitForPendingStateWrites } from "./save";
 import { resolveOutline, type RawOutlineNode, type TocEntry } from "./toc";
 import { TocPanel } from "./TocPanel";
@@ -85,6 +87,9 @@ export function Reader({
   const [showChapter, setShowChapter] = useState(false);
   const [showToc, setShowToc] = useState(false);
   const [showNotes, setShowNotes] = useState(false);
+  const [showAi, setShowAi] = useState(false);
+  const [selectedPassage, setSelectedPassage] =
+    useState<ReaderTextSelection | null>(null);
   const [bookmarkOpen, setBookmarkOpen] = useState(false);
   const [bookmarkLabel, setBookmarkLabel] = useState("");
   const [bookmarkSaving, setBookmarkSaving] = useState(false);
@@ -112,6 +117,7 @@ export function Reader({
   const [backHref] = useState(() => catalogReturnHref(readCatalogReturn(), docId));
 
   const viewerRef = useRef<PdfViewerHandle>(null);
+  const showAiRef = useRef(false);
   const pageRef = useRef(1);
   const offsetRef = useRef(0);
   const zoomRef = useRef<ZoomMode>("fit-width");
@@ -140,6 +146,7 @@ export function Reader({
     setResumeError(null);
     setResumeBusy(null);
     setCitationPageError(null);
+    setSelectedPassage(null);
     saver.deactivate();
     const load = async () => {
       await waitForPendingStateWrites();
@@ -669,12 +676,16 @@ export function Reader({
     setShowChapter(next);
     if (next) {
       setShowToc(false);
-      if (narrow) setShowNotes(false);
+      if (narrow) {
+        setShowNotes(false);
+        setShowAi(false);
+      }
     }
   }, [narrow, showChapter]);
 
   const openNotesFromChapter = useCallback(() => {
     setShowNotes(true);
+    setShowAi(false);
     if (narrow) setShowChapter(false);
   }, [narrow]);
 
@@ -683,28 +694,79 @@ export function Reader({
     setShowToc(next);
     if (next) {
       setShowChapter(false);
-      if (narrow) setShowNotes(false);
+      if (narrow) {
+        setShowNotes(false);
+        setShowAi(false);
+      }
     }
   }, [narrow, showToc]);
 
   const toggleNotes = useCallback(() => {
     const next = !showNotes;
     setShowNotes(next);
-    if (next && narrow) {
-      setShowToc(false);
-      setShowChapter(false);
+    if (next) {
+      setShowAi(false);
+      if (narrow) {
+        setShowToc(false);
+        setShowChapter(false);
+      }
     }
   }, [narrow, showNotes]);
+
+  const toggleAi = useCallback(() => {
+    const next = !showAiRef.current;
+    showAiRef.current = next;
+    setShowAi(next);
+    if (next) {
+      setShowNotes(false);
+      if (narrow) {
+        setShowToc(false);
+        setShowChapter(false);
+      }
+      if (selectedPassage) viewerRef.current?.clearSelection();
+    } else {
+      setSelectedPassage(null);
+      viewerRef.current?.clearSelection();
+    }
+  }, [narrow, selectedPassage]);
+
+  const closeAi = useCallback(() => {
+    showAiRef.current = false;
+    setShowAi(false);
+    setSelectedPassage(null);
+    viewerRef.current?.clearSelection();
+  }, []);
+
+  const clearPdfSelection = useCallback(() => {
+    viewerRef.current?.clearSelection();
+    setSelectedPassage(null);
+  }, []);
+
+  useEffect(() => {
+    showAiRef.current = showAi;
+  }, [showAi]);
+
+  const onPdfSelectionChange = useCallback(
+    (next: ReaderTextSelection | null) => {
+      if (next) setSelectedPassage(next);
+      else if (!showAiRef.current) setSelectedPassage(null);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!narrow) return;
     if (showChapter) {
       if (showToc) setShowToc(false);
       if (showNotes) setShowNotes(false);
-    } else if (showToc && showNotes) {
-      setShowNotes(false);
+      if (showAi) setShowAi(false);
+    } else if (showToc) {
+      if (showNotes) setShowNotes(false);
+      if (showAi) setShowAi(false);
+    } else if (showNotes && showAi) {
+      setShowAi(false);
     }
-  }, [narrow, showToc, showNotes, showChapter]);
+  }, [narrow, showToc, showNotes, showChapter, showAi]);
 
   const selectedAnnotation = useMemo(
     () =>
@@ -722,6 +784,7 @@ export function Reader({
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "Escape") {
         if (bookmarkOpen) setBookmarkOpen(false);
+        else if (showAi) closeAi();
         else if (showChapter) setShowChapter(false);
         else if (narrow && showToc) setShowToc(false);
         else if (narrow && showNotes) setShowNotes(false);
@@ -761,6 +824,9 @@ export function Reader({
         case "n":
           toggleNotes();
           break;
+        case "a":
+          toggleAi();
+          break;
         default:
           return;
       }
@@ -776,11 +842,14 @@ export function Reader({
     jumpToPage,
     toggleToc,
     toggleNotes,
+    toggleAi,
+    closeAi,
     narrow,
     bookmarkOpen,
     showChapter,
     showToc,
     showNotes,
+    showAi,
   ]);
 
   if (loadError) {
@@ -952,6 +1021,16 @@ export function Reader({
               onClick={toggleNotes}
             >
               Notes
+            </button>
+            <button
+              type="button"
+              className={`btn-quiet reader-ai-toggle${showAi ? " active" : ""}`}
+              aria-pressed={showAi}
+              aria-keyshortcuts="a"
+              onClick={toggleAi}
+            >
+              <Icon name="ask" size={16} />
+              <span>Ask AI</span>
             </button>
             <button
               type="button"
@@ -1133,6 +1212,7 @@ export function Reader({
           onNavigatePage={jumpToPage}
           onCreateAnnotation={onCreateAnnotation}
           onSelectAnnotation={selectAnnotation}
+          onSelectionChange={onPdfSelectionChange}
         />
         {showNotes && (
           <NotesPanel
@@ -1153,6 +1233,15 @@ export function Reader({
             onClose={() => setShowNotes(false)}
           />
         )}
+        <ReaderAskPanel
+          open={showAi}
+          onClose={closeAi}
+          docId={docId}
+          docTitle={title}
+          page={currentPage}
+          selection={selectedPassage}
+          onClearSelection={clearPdfSelection}
+        />
       </div>
     </div>
   );

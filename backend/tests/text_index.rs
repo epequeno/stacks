@@ -4,8 +4,28 @@ use std::fs;
 use std::sync::Arc;
 
 use book_reader::db::Db;
-use book_reader::text_index::{TextIndexer, extract_pages_from_pdf, split_text_pages};
+use book_reader::text_index::{
+    TextIndexer, extract_page_from_pdf, extract_pages_from_pdf, split_text_pages,
+};
 use common::write_test_pdf;
+
+#[test]
+fn extracts_a_single_page_for_reader_focus() {
+    let dir = tempfile::tempdir().unwrap();
+    let pdf_path = dir.path().join("book.pdf");
+    write_test_pdf(
+        &pdf_path,
+        &[
+            "Page one convex optimization material.",
+            "Page two backpropagation and gradients for neural networks.",
+        ],
+    );
+    let page_two = extract_page_from_pdf(&pdf_path, 2).unwrap();
+    assert!(page_two.contains("backpropagation and gradients"));
+    assert!(!page_two.contains("convex optimization"));
+    assert!(extract_page_from_pdf(&pdf_path, 0).is_err());
+    assert!(extract_page_from_pdf(&dir.path().join("missing.pdf"), 1).is_err());
+}
 
 #[test]
 fn splits_pages_on_form_feed_and_preserves_page_numbers() {

@@ -33,14 +33,16 @@ in `DECISIONS.md` as you make them.
 - Backend: Rust, single crate, HTTP daemon bound to `127.0.0.1`, owns SQLite (WAL, bundled `rusqlite`),
   filesystem watcher, hashing, thumbnails, and serves the built SPA.
 - Frontend: React + TypeScript + Vite SPA, no SSR framework, no heavy UI kit.
-- Ask (M6 Phase B): dedicated `/ask` page; daemon proxies OpenRouter using
-  `BOOK_READER_OPENROUTER_API_KEY` only, streams SSE, stores append-only JSONL conversations under
-  `data_dir/ai/conversations`, images under `data_dir/ai/attachments`, and retrieves context from
-  catalog metadata, cached PDF outline metadata and local `pdftotext` page text indexed in SQLite
-  FTS5 (`doc_text_index` / `doc_pages_fts`). Extract in background only when the key is configured;
-  guard writes by current document hash and missing state; keep excerpts capped, citation sources
+- Ask (M6 Phase C): dedicated `/ask` page plus reader-side Ask AI panel; daemon proxies OpenRouter
+  using `BOOK_READER_OPENROUTER_API_KEY` only, streams SSE, stores append-only JSONL conversations
+  under `data_dir/ai/conversations`, images under `data_dir/ai/attachments`, and retrieves context
+  from catalog metadata, cached PDF outline metadata and local `pdftotext` page text indexed in
+  SQLite FTS5 (`doc_text_index` / `doc_pages_fts`). Reader panel sends optional `doc_id`, `page`
+  and `selected_text`; focused book/page becomes source [1] and unmatched current pages are
+  extracted on demand. Extract in background only when the key is configured; guard writes by
+  current document hash and missing state; keep excerpts capped, citation sources
   page-deep-linkable, source excerpts optional/backward compatible in JSONL, and prompt text treated
-  as quoted data. No OCR or embedding retrieval yet.
+  as quoted data. No OCR or embedding retrieval yet; reader panel does not upload screenshots.
 - Desktop: Tauri 2 crate in `desktop/` loading the daemon URL in system WebKitGTK. The binary does not
   bundle or spawn the daemon; `desktop/run.sh` (used by `just desktop-run`) starts/stops a loopback
   daemon when needed. `BOOK_READER_URL` takes precedence over `BOOK_READER_PORT` (default 7766).

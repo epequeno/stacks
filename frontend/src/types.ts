@@ -192,4 +192,7 @@ export interface AiChatRequest {
   message?: string;
   images?: AiImageInput[];
   retry?: boolean;
+  doc_id?: number;
+  page?: number;
+  selected_text?: string;
 }

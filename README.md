@@ -155,6 +155,21 @@ Ask is curated and vision-first:
   detail view hides superseded consecutive assistant replies while preserving the JSONL history.
   Source excerpts are persisted with the assistant message so older conversations still load.
 
+### Reader-side Ask AI
+
+In the reader, toggle **Ask AI** in the toolbar (or press `a`) to open a right-side chat panel
+without leaving the PDF. The panel's context follows your current page, or the passage you selected
+in the PDF; a selection is pinned as `Selected passage · page N` with a **Use page N** escape. The
+focused book and page become source `[1]`, and when the page has no indexed excerpt yet the daemon
+extracts just that page text on demand with `pdftotext`. Other matching books remain available as
+additional sources.
+
+The panel supports streaming answers, Markdown/KaTeX, copy, stop, retry, curated model selection,
+source links into the reader, and per-book chat restoration from browser local storage (with **New
+chat** to clear it). It uses the same JSONL conversations and endpoint as `/ask`, so panel chats
+also appear in the Ask history. Image/screenshot attachments remain available on the full `/ask`
+page.
+
 ## Data and upgrades
 
 SQLite schema version is 5. Version 1/2/3/4 databases migrate automatically on startup, preserving
@@ -185,11 +200,13 @@ by the loopback daemon.
   failed extractions are counted in `/api/ai/status`, and text indexing runs in the background only
   when an OpenRouter key is configured. Large libraries can take time to finish indexing, and Ask
   answers use the excerpts indexed so far.
-- Ask requires network access to OpenRouter; messages, attached screenshots and matching catalog,
-  outline and PDF excerpt context are sent to the selected OpenRouter model. The model list is a
-  static curated three-model set; update it in `backend/src/ai.rs` when model availability changes.
-  An attached image is capped at 10 MB and four images per message. Very large libraries may pause
-  on the first question while missing outlines are extracted and cached.
+- Ask requires network access to OpenRouter; messages, attached screenshots, selected passage and
+  matching catalog, outline and PDF excerpt context are sent to the selected OpenRouter model. The
+  model list is a static curated three-model set; update it in `backend/src/ai.rs` when model
+  availability changes. An attached image is capped at 10 MB and four images per message. The
+  reader-side Ask AI panel is text/page-context focused; use `/ask` for screenshot attachments.
+  Very large libraries may pause on the first question while missing outlines are extracted and
+  cached.
 - Obsidian support is limited to folder-link metadata, chapter mapping and `obsidian://` open/new
   URI handoff plus Markdown copy. Stacks cannot confirm whether Obsidian opened or created a file,
   cannot read or sync long-form notes, and does not overwrite or append files. If no URI handler is

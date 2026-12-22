@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, serve};
 use base64::Engine as _;
-use book_reader::ai::{AiService, OutlineItem};
+use book_reader::ai::{AiService, OutlineItem, ReaderFocus, build_reader_context};
 use book_reader::api::build_router;
 use book_reader::config::Config;
 use book_reader::db::Db;
@@ -293,6 +293,57 @@ async fn chat_validation_and_missing_key_do_not_create_conversations() {
             "POST",
             "/api/ai/chat",
             json!({"model": "anthropic/claude-sonnet-4.5", "message": "look", "images": many}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _, _) = send(
+        &env.app,
+        json_body(
+            "POST",
+            "/api/ai/chat",
+            json!({"model": "anthropic/claude-sonnet-4.5", "message": "hello", "page": 2}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _, _) = send(
+        &env.app,
+        json_body(
+            "POST",
+            "/api/ai/chat",
+            json!({"model": "anthropic/claude-sonnet-4.5", "message": "hello", "doc_id": 9999}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    seed_book(&env);
+    let (status, _, _) = send(
+        &env.app,
+        json_body(
+            "POST",
+            "/api/ai/chat",
+            json!({"model": "anthropic/claude-sonnet-4.5", "message": "hello", "doc_id": 1, "page": 801}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _, _) = send(
+        &env.app,
+        json_body(
+            "POST",
+            "/api/ai/chat",
+            json!({
+                "model": "anthropic/claude-sonnet-4.5",
+                "message": "hello",
+                "doc_id": 1,
+                "page": 1,
+                "selected_text": "x".repeat(12_001)
+            }),
         ),
     )
     .await;
@@ -689,5 +740,121 @@ async fn chat_uses_extracted_pdf_text_excerpts_and_index_status() {
             .unwrap()
             .contains("Backpropagation computes gradients")
     );
+    mock.abort();
+}
+
+#[tokio::test]
+async fn chat_reader_focus_includes_current_page_and_selected_text() {
+    let stream = "data: {\"choices\":[{\"delta\":{\"content\":\"This page covers backpropagation [1].\"}}]}\n\ndata: [DONE]\n\n";
+    let (base_url, captured, mock) = spawn_mock(vec![
+        MockResponse::Stream(stream.into()),
+        MockResponse::Stream(stream.into()),
+    ])
+    .await;
+    let env = setup(Some("test-key"), &base_url).await;
+    let pdf_rel = "reader/focus.pdf";
+    let pdf_path = env.state.config.books_dir.join(pdf_rel);
+    write_test_pdf(
+        &pdf_path,
+        &[
+            "Convex optimization and gradients on page one.",
+            "Backpropagation computes gradients used to train deep neural networks.",
+        ],
+    );
+    run_reconcile(&env.state, HashSet::new()).await.unwrap();
+    let id = env
+        .state
+        .db
+        .documents_snapshot()
+        .unwrap()
+        .into_iter()
+        .find(|doc| doc.path == pdf_rel)
+        .expect("indexed PDF")
+        .id;
+    env.state
+        .db
+        .update_document_metadata(id, Some(2), Some("Reader Book"), None)
+        .unwrap();
+
+    let direct = build_reader_context(
+        &env.state.db,
+        &env.state.config.cache_dir,
+        &env.state.config.books_dir,
+        "what does this mean?",
+        5,
+        ReaderFocus {
+            doc_id: id,
+            page: Some(2),
+            selected_text: Some("Selected formula about gradients.".into()),
+        },
+    );
+    assert_eq!(direct.candidates[0].source.doc_id, id);
+    assert_eq!(
+        direct.candidates[0].source.excerpt.as_deref(),
+        Some("Selected formula about gradients.")
+    );
+
+    let (status, _, body) = send(
+        &env.app,
+        json_body(
+            "POST",
+            "/api/ai/chat",
+            json!({
+                "model": "anthropic/claude-sonnet-4.5",
+                "message": "Explain this page.",
+                "doc_id": id,
+                "page": 2
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let events = sse_events(&body);
+    let meta = events.iter().find(|event| event["type"] == "meta").unwrap();
+    let conversation_id = meta["conversation_id"].as_str().unwrap().to_string();
+    assert_eq!(meta["sources"][0]["doc_id"], id);
+    assert_eq!(meta["sources"][0]["page"], 2);
+    assert!(
+        meta["sources"][0]["excerpt"]
+            .as_str()
+            .unwrap()
+            .contains("Backpropagation computes gradients")
+    );
+    {
+        let requests = captured.lock().unwrap();
+        let system = requests[0]["messages"][0]["content"].as_str().unwrap();
+        assert!(system.contains("currently reading [1] Reader Book at page 2"));
+        assert!(system.contains("Context: current reader page or selection"));
+        assert!(system.contains("Excerpt: Backpropagation computes gradients"));
+    }
+
+    let (status, _, body) = send(
+        &env.app,
+        json_body(
+            "POST",
+            "/api/ai/chat",
+            json!({
+                "conversation_id": conversation_id,
+                "model": "anthropic/claude-sonnet-4.5",
+                "message": "What does this selection mean?",
+                "doc_id": id,
+                "page": 2,
+                "selected_text": "Backpropagation computes gradients"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let events = sse_events(&body);
+    let meta = events.iter().find(|event| event["type"] == "meta").unwrap();
+    assert_eq!(
+        meta["sources"][0]["excerpt"],
+        "Backpropagation computes gradients"
+    );
+    {
+        let requests = captured.lock().unwrap();
+        let system = requests[1]["messages"][0]["content"].as_str().unwrap();
+        assert!(system.contains("Excerpt: Backpropagation computes gradients"));
+    }
     mock.abort();
 }

@@ -90,6 +90,37 @@ pub fn split_text_pages(raw: &str) -> Vec<ExtractedPage> {
     pages
 }
 
+pub fn extract_page_from_pdf(pdf_path: &Path, page: i64) -> Result<String, String> {
+    if page < 1 {
+        return Err("page must be positive".into());
+    }
+    if !pdf_path.is_file() {
+        return Err("PDF file is missing".into());
+    }
+    let page_arg = page.to_string();
+    let output = Command::new("pdftotext")
+        .args(["-f", &page_arg, "-l", &page_arg, "-enc", "UTF-8"])
+        .arg(pdf_path)
+        .arg("-")
+        .output()
+        .map_err(|error| format!("could not run pdftotext: {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.trim();
+        return Err(if detail.is_empty() {
+            format!("pdftotext exited {}", output.status)
+        } else {
+            format!("pdftotext exited {}: {detail}", output.status)
+        });
+    }
+    let raw = String::from_utf8_lossy(&output.stdout);
+    Ok(split_text_pages(&raw)
+        .into_iter()
+        .next()
+        .map(|page| page.text)
+        .unwrap_or_default())
+}
+
 pub fn extract_pages_from_pdf(pdf_path: &Path) -> Result<Vec<ExtractedPage>, String> {
     if !pdf_path.is_file() {
         return Err("PDF file is missing".into());

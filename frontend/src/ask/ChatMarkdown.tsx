@@ -13,7 +13,7 @@ interface MarkdownNode {
   children?: MarkdownNode[];
 }
 
-function citationRemarkPlugin(sources: AiSource[]) {
+function citationRemarkPlugin(sources: AiSource[], citationPrefix: string) {
   const known = new Set(sources.map((source) => source.n));
   const visit = (node: MarkdownNode) => {
     if (!node.children) return;
@@ -32,7 +32,7 @@ function citationRemarkPlugin(sources: AiSource[]) {
           if (number != null && known.has(number)) {
             next.push({
               type: "link",
-              url: `#ask-source-${number}`,
+              url: `#${citationPrefix}${number}`,
               children: [{ type: "text", value: `[${number}]` }],
             });
           } else {
@@ -61,13 +61,15 @@ function citationRemarkPlugin(sources: AiSource[]) {
 export function ChatMarkdown({
   text,
   sources,
+  citationPrefix = "ask-source-",
 }: {
   text: string;
   sources: AiSource[];
+  citationPrefix?: string;
 }) {
   const plugins = useMemo(
-    () => [remarkGfm, remarkMath, citationRemarkPlugin(sources)],
-    [sources],
+    () => [remarkGfm, remarkMath, citationRemarkPlugin(sources, citationPrefix)],
+    [sources, citationPrefix],
   );
   return (
     <div className="ask-markdown">
@@ -76,7 +78,7 @@ export function ChatMarkdown({
         rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: false }]]}
         components={{
           a({ href, children, ...props }) {
-            if (href?.startsWith("#ask-source-")) {
+            if (href?.startsWith(`#${citationPrefix}`)) {
               return (
                 <a
                   {...props}

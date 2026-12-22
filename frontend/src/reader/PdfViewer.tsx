@@ -71,6 +71,7 @@ export interface PdfViewerHandle {
   pdfHeight(page: number): number;
   current(): { page: number; offset: number };
   focus(): void;
+  clearSelection(): void;
 }
 
 interface SelectionInfo {
@@ -98,6 +99,7 @@ export interface PdfViewerProps {
   onNavigatePage(page: number): void;
   onCreateAnnotation(body: NewAnnotation): Promise<void>;
   onSelectAnnotation(annotation: Annotation): void;
+  onSelectionChange?(selection: { page: number; text: string } | null): void;
 }
 
 interface Dims {
@@ -383,6 +385,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     onNavigatePage,
     onCreateAnnotation,
     onSelectAnnotation,
+    onSelectionChange,
   },
   ref,
 ) {
@@ -412,6 +415,12 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   useEffect(() => {
     setCopied(false);
   }, [selection]);
+
+  useEffect(() => {
+    onSelectionChange?.(
+      selection ? { page: selection.page, text: selection.text } : null,
+    );
+  }, [selection, onSelectionChange]);
 
   useLayoutEffect(() => {
     if (!selection) {
@@ -619,6 +628,10 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       focus() {
         scrollRef.current?.focus();
       },
+      clearSelection() {
+        setSelection(null);
+        window.getSelection()?.removeAllRanges();
+      },
     }),
     [jumpToPage, dimsFor],
   );
@@ -705,7 +718,9 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   useEffect(() => {
     const onDown = (e: PointerEvent) => {
       const target = e.target as Element | null;
-      if (target?.closest(".annotation-popover")) return;
+      if (target?.closest(".annotation-popover, .reader-ai-panel, .reader-ai-toggle")) {
+        return;
+      }
       setSelection(null);
     };
     const onKey = (e: KeyboardEvent) => {

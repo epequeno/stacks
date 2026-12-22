@@ -2,6 +2,26 @@
 
 [Implementation plan](Implementation-plan.md) · [Project home](Home.md)
 
+## M6 Phase C reader-side Ask AI verification (2026-12-22)
+
+- **Scope:** right-side reader AI panel against a local mock OpenRouter SSE server; live OpenRouter
+  and panel screenshot attachments are out of scope/not exercised.
+- **Tests:** backend 60 tests (29 library units, 6 AI integration, 12 API, 9 index, 4 text-index),
+  frontend 137 Vitest tests, desktop 8 tests; backend fmt/Clippy, frontend typecheck and build pass.
+- **Backend:** reader focus prioritizes focused book/page as source [1]; selected passage overrides
+  page excerpt; no-selection request extracts the current page on demand and includes the current
+  reading context in the prompt; validation rejects page without doc_id, unknown doc (404),
+  out-of-range page and >12,000-char selection.
+- **Chromium:** opened panel on Sra *Optimization for Machine Learning* at page 49; verified
+  `Page 49` context and model select; sent `Summarize this page` (mock captured page 49 focus and
+  page-text excerpt; answer rendered KaTeX and source link `/read/1?page=49`); selected PDF passage
+  before opening and while open (`Selected passage · page 49`, quote preview); sent `Explain this
+  passage` and mock captured selected text as focus excerpt; **Use page 49** cleared selection and
+  palette; close/reopen and full reader reload restored the 4-message thread from local storage;
+  New chat cleared messages/storage; 375px overlay measured 359px wide with no horizontal overflow.
+- **Not observed:** live paid OpenRouter completion; screenshot attachments in the reader panel;
+  multiple tabs racing the same reader conversation storage.
+
 ## M6 Phase B full-text retrieval verification (2026-12-22)
 
 - **Scope:** local `pdftotext` extraction, schema v5 FTS5 storage/retrieval, Ask source excerpts and

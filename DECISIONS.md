@@ -46,6 +46,36 @@ Open `docs/` as the project Obsidian vault. It is not the user's reading vault o
 
 ## Implementation notes
 
+- **M6 Phase C: reader-side Ask AI panel (2026-12-22).** The reader toolbar gains an **Ask AI**
+  toggle (`a` shortcut) opening a right-side panel that shares the right slot with Notes and becomes
+  an overlay on ≤900px screens. The panel stays mounted (hidden when closed) so its thread survives
+  toggling; conversation ids are persisted per document in
+  `localStorage` (`book-reader.reader-ai.<doc_id>`) and restored through
+  `GET /api/ai/conversations/{id}`; **New chat** clears the stored id and thread. Chat requests use
+  the existing streaming endpoint with optional `doc_id`, `page` and `selected_text` fields
+  (1-based page validation, 12,000-char selection cap, unknown doc 404). `PdfViewer` exposes
+  `onSelectionChange` and `clearSelection`; selecting PDF text while the panel is open updates the
+  context chip (`Selected passage · page N`) and **Use page N** clears it. A selection made before
+  opening the panel is pinned while the visible PDF selection/palette is cleared; opening the panel
+  does not clear the selected passage via the PdfViewer outside-pointer handler (`.reader-ai-panel`
+  and `.reader-ai-toggle` are ignored). Closing the panel clears pinned context.
+- **Focused retrieval.** `build_reader_context` runs the existing FTS/metadata ranking but elevates
+  the focused document to source `[1]`, using the current page and its chapter; if selected text is
+  present it becomes the focused excerpt, otherwise the page text is extracted on demand with
+  `pdftotext -f N -l N -enc UTF-8` and capped to 700 chars. Prompt context adds “currently reading
+  [1] … at page N” and `Context: current reader page or selection`, and the system prompt tells the
+  model to prioritize that context for this-page/selection questions while retaining broader
+  library candidates. The panel renders compact Markdown/KaTeX with unique citation anchors
+  (`ChatMarkdown` now accepts `citationPrefix`), source links, copy/stop/retry/new-chat controls,
+  model select, and keeps full screenshot attachments on `/ask`. Validation: backend unit +
+  integration coverage for focused page extraction, selected-text focus, prompt contract and API
+  validation (page without doc, unknown doc, out-of-range page, oversized selection); frontend
+  helper tests for reader focus labels/payloads. Chromium fixture verified opening from a closed
+  panel with no selection (`Page 49`), page-text request and cited KaTeX answer, selecting PDF text
+  before opening and while open, selected-passage request containing the selected text, clearing
+  via **Use page 49**, close/reopen and reader reload restoring the saved thread, New chat clearing
+  storage, compact source links/citations, and 375px overlay with no horizontal overflow. Live paid
+  OpenRouter and screenshot attachments in the panel were not exercised.
 - **M6 Phase B: local PDF text extraction and FTS5 retrieval (2026-12-22).** SQLite schema version
   5 adds `doc_text_index` (`doc_id` primary key/FK, `pages`, `chars`, `indexed_ms`, `status`
   `indexed|empty|failed`, `error`) and `doc_pages_fts`, a regular FTS5 table
