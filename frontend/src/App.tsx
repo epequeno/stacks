@@ -5,6 +5,7 @@ import { Link, matchRoute, useLocation } from "./router";
 import { Library } from "./library/Library";
 import { Activity } from "./activity/Activity";
 import { Ask } from "./ask/Ask";
+import { Screenshots } from "./screenshots/Screenshots";
 import { Reader } from "./reader/Reader";
 import { CitationReader } from "./reader/CitationReader";
 import { useSse } from "./useSse";
@@ -150,7 +151,13 @@ export default function App() {
 
   const query = parseLibraryQuery(new URLSearchParams(loc.search));
   const shellRoute =
-    route.name === "activity" ? "activity" : route.name === "notfound" ? "notfound" : "library";
+    route.name === "activity"
+      ? "activity"
+      : route.name === "screenshots"
+        ? "screenshots"
+        : route.name === "notfound"
+          ? "notfound"
+          : "library";
 
   return (
     <div className="app app-catalog">
@@ -167,6 +174,7 @@ export default function App() {
       >
         {route.name === "library" && <Library health={health} />}
         {route.name === "activity" && <Activity />}
+        {route.name === "screenshots" && <Screenshots />}
         {route.name === "notfound" && (
           <section className="empty-state">
             <h1>Page not found</h1>

@@ -45,7 +45,10 @@ in `DECISIONS.md` as you make them.
   as quoted data. No OCR or embedding retrieval yet. Reader toolbar Screenshot mode crops rendered
   PDF.js canvases into a PNG saved by `POST /api/screenshots` under the configured local screenshots
   folder (default `./screenshots`); saved captures attach to reader Ask AI as `AiImageInput` images
-  and are shown as pending attachments with their saved path.
+  and are shown as pending attachments with their saved path. `GET /api/screenshots` lists valid
+  PNG files in that folder newest first for the sidebar **Screenshots** page (`/screenshots`), which
+  shows thumbnails and links to the full PNG. Default curated model is
+  `deepseek/deepseek-v4.1-flash-1214`.
 - Desktop: Tauri 2 crate in `desktop/` loading the daemon URL in system WebKitGTK. The binary does not
   bundle or spawn the daemon; `desktop/run.sh` (used by `just desktop-run`) starts/stops a loopback
   daemon when needed. `BOOK_READER_URL` takes precedence over `BOOK_READER_PORT` (default 7766).

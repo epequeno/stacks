@@ -85,6 +85,7 @@ export function Link({ to, onClick, ...rest }: LinkProps) {
 export type RouteMatch =
   | { name: "library" }
   | { name: "activity" }
+  | { name: "screenshots" }
   | { name: "ask"; conversationId?: string }
   | { name: "reader"; docId: number }
   | { name: "citation"; hash: string }
@@ -93,6 +94,9 @@ export type RouteMatch =
 export function matchRoute(pathname: string): RouteMatch {
   if (pathname === "/" || pathname === "") return { name: "library" };
   if (pathname === "/activity") return { name: "activity" };
+  if (pathname === "/screenshots" || pathname === "/screenshots/") {
+    return { name: "screenshots" };
+  }
   if (pathname === "/ask" || pathname === "/ask/") return { name: "ask" };
   const ask = pathname.match(/^\/ask\/([^/]+)\/?$/);
   if (ask) {

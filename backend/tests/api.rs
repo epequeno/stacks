@@ -1290,6 +1290,27 @@ async fn screenshots_save_to_local_folder_and_are_served() {
     });
     assert_eq!(record["url"], format!("/api/screenshots/{filename}"));
 
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri("/api/screenshots")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let listing: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        listing["directory"],
+        env.state.config.screenshots_dir.to_string_lossy().as_ref()
+    );
+    assert_eq!(listing["screenshots"][0]["filename"], filename);
+    assert_eq!(listing["screenshots"][0]["bytes"], 68);
+    assert_eq!(
+        listing["screenshots"][0]["url"],
+        format!("/api/screenshots/{filename}")
+    );
+
     let (status, headers, body) = send(
         &env.app,
         Request::builder()

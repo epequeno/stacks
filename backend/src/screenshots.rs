@@ -1,7 +1,17 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ScreenshotListItem {
+    pub filename: String,
+    pub path: String,
+    pub url: String,
+    pub bytes: usize,
+    pub created_ms: i64,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ScreenshotRecord {
@@ -88,6 +98,46 @@ pub fn save_png(
     })
 }
 
+pub fn list_screenshots(dir: &Path) -> Result<Vec<ScreenshotListItem>, String> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("could not read screenshots directory: {error}")),
+    };
+    let mut items = Vec::new();
+    for entry in entries.flatten() {
+        let filename = entry.file_name().to_string_lossy().to_string();
+        if !valid_screenshot_filename(&filename) {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        let created_ms = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as i64)
+            .unwrap_or(0);
+        items.push(ScreenshotListItem {
+            path: dir.join(&filename).to_string_lossy().to_string(),
+            url: format!("/api/screenshots/{filename}"),
+            bytes: metadata.len() as usize,
+            created_ms,
+            filename,
+        });
+    }
+    items.sort_by(|a, b| {
+        b.created_ms
+            .cmp(&a.created_ms)
+            .then_with(|| b.filename.cmp(&a.filename))
+    });
+    Ok(items)
+}
+
 pub fn valid_screenshot_filename(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 220
@@ -110,6 +160,45 @@ mod tests {
             "sra-nowozin-wright-optimization-ml-p007-1000.png"
         );
         assert_eq!(screenshot_filename("   ", None, 5), "screenshot-5.png");
+    }
+
+    #[test]
+    fn lists_existing_screenshots_newest_first_and_ignores_other_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = save_png(dir.path(), "Old Book", Some(1), None, b"old", 1000).unwrap();
+        let new = save_png(dir.path(), "New Book", Some(2), None, b"newer", 2000).unwrap();
+        fs::write(dir.path().join("notes.txt"), b"ignore").unwrap();
+        fs::write(dir.path().join(".hidden.png"), b"ignore").unwrap();
+        let old_path = dir.path().join(&old.filename);
+        let new_path = dir.path().join(&new.filename);
+        fs::File::options()
+            .write(true)
+            .open(&old_path)
+            .unwrap()
+            .set_modified(
+                std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(1_000),
+            )
+            .unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&new_path)
+            .unwrap()
+            .set_modified(
+                std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(2_000),
+            )
+            .unwrap();
+        let listed = list_screenshots(dir.path()).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].filename, new.filename);
+        assert_eq!(listed[0].created_ms, 2_000);
+        assert_eq!(listed[0].bytes, 5);
+        assert_eq!(listed[0].url, new.url);
+        assert_eq!(listed[1].filename, old.filename);
+        assert!(
+            list_screenshots(&dir.path().join("missing"))
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

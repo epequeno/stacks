@@ -138,7 +138,9 @@ instructions and saved conversations remain readable.
 
 Ask is curated and vision-first:
 
-- Claude Sonnet 4.5, Gemini 3.5 Flash and GPT-4.1 are offered; all accept image attachments.
+- **DeepSeek V4.1 Flash 1214** (`deepseek/deepseek-v4.1-flash-1214`, <https://openrouter.ai/deepseek/deepseek-v4.1-flash-1214>)
+  is the default. Claude Sonnet 4.5, Gemini 3.5 Flash and GPT-4.1 are also offered; all four
+  accept text and image inputs.
 - Type a question or attach/paste screenshots. The composer uses Enter to send, Shift+Enter for a
   newline, and shows Stop while a response streams.
 - Answers render Markdown and LaTeX with KaTeX. Citation links point to the book and chapter/page;
@@ -182,6 +184,11 @@ in `data/ai/attachments`, while the original PNG stays in the screenshots folder
 click Screenshot again to cancel capture mode. Screenshots name themselves from the book title,
 page and timestamp; the output is white-backed and capped at 2400 px on its longest side.
 
+Open **Screenshots** in the sidebar (or go to `/screenshots`) to browse every saved capture in the
+configured folder, newest first. Each card loads the saved PNG from `/api/screenshots/{filename}`;
+clicking a thumbnail opens the full PNG in a new tab. The page shows the folder path, a Refresh
+button and an empty state pointing back to the reader.
+
 ## Data and upgrades
 
 SQLite schema version is 5. Version 1/2/3/4 databases migrate automatically on startup, preserving
@@ -214,8 +221,9 @@ by the loopback daemon.
   answers use the excerpts indexed so far.
 - Ask requires network access to OpenRouter; messages, attached screenshots, selected passage and
   matching catalog, outline and PDF excerpt context are sent to the selected OpenRouter model. The
-  model list is a static curated three-model set; update it in `backend/src/ai.rs` when model
-  availability changes. An attached image is capped at 10 MB and four images per message. The
+  model list is a static curated four-model set with DeepSeek V4.1 Flash 1214 as the default;
+  update it in `backend/src/ai.rs` when model availability changes. An attached image is capped at
+  10 MB and four images per message. The
   reader-side Ask AI panel attaches captured reader screenshots; use `/ask` for arbitrary image
   files. Very large libraries may pause on the first question while missing outlines are extracted
   and cached.
@@ -251,5 +259,6 @@ by the loopback daemon.
   WebKitGTK verification covered catalog/reader rendering, PDF.js worker, canvas redraw and text
   layer; Obsidian handoff from inside the Tauri window was not separately verified. Ask Phase A was
   verified against a local mock OpenRouter SSE server and curated model IDs were checked against
-  OpenRouter's public model list; a live paid completion with a configured key was not run during
-  the release check.
+  OpenRouter's public model list (current default `deepseek/deepseek-v4.1-flash-1214` is listed as
+  `text+image->text`); a live paid completion with a configured key was not run during the release
+  check.

@@ -196,6 +196,19 @@ export interface SavedScreenshot {
   created_ms: number;
 }
 
+export interface ScreenshotListItem {
+  filename: string;
+  path: string;
+  url: string;
+  bytes: number;
+  created_ms: number;
+}
+
+export interface ScreenshotList {
+  directory: string;
+  screenshots: ScreenshotListItem[];
+}
+
 export interface PendingScreenshot {
   id: string;
   name: string;

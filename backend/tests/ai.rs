@@ -208,8 +208,15 @@ async fn status_lists_curated_vision_models_and_key_state() {
     assert_eq!(status, StatusCode::OK);
     let value: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(value["configured"], true);
-    assert_eq!(value["default_model"], "anthropic/claude-sonnet-4.5");
-    assert_eq!(value["models"].as_array().unwrap().len(), 3);
+    assert_eq!(value["default_model"], "deepseek/deepseek-v4.1-flash-1214");
+    assert_eq!(value["models"].as_array().unwrap().len(), 4);
+    assert!(
+        value["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|model| model["id"] == "deepseek/deepseek-v4.1-flash-1214")
+    );
     assert!(
         value["models"]
             .as_array()

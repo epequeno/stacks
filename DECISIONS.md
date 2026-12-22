@@ -46,6 +46,22 @@ Open `docs/` as the project Obsidian vault. It is not the user's reading vault o
 
 ## Implementation notes
 
+- **Default OpenRouter model + screenshot browser (2026-12-22).** Verified
+  `deepseek/deepseek-v4.1-flash-1214` in OpenRouter's public model catalog (`name: DeepSeek:
+  DeepSeek V4.1 Flash 1214`, `modality: text+image->text`, input modalities `text,image`). Added it
+  as the first curated model (provider DeepSeek, supports_images true), keeping Claude Sonnet 4.5,
+  Gemini 3.5 Flash and GPT-4.1 as alternates; `default_model()` remains the first curated entry so
+  `/ask` and the reader Ask AI panel now default to DeepSeek and the model picker lists four
+  vision-capable models. `/api/ai/status` default assertion updated.
+- **Screenshots browser.** `screenshots::list_screenshots` scans the configured screenshots folder
+  (missing folder = empty list), keeps valid `.png` regular files, reports filename/path/url/bytes/
+  mtime and sorts newest first (created_ms desc, filename desc). `GET /api/screenshots` returns
+  `{ directory, screenshots }`; `GET /api/screenshots/{name}` already serves validated files. The
+  SPA adds `/screenshots` + a sidebar **Screenshots** nav item (`Icon image`), a responsive grid
+  with lazy `<img loading="lazy">` thumbnails, filename, size, timestamp, Refresh, empty/loading/
+  error states; clicking a thumbnail opens the full PNG via its API URL. Verified in Chromium with
+  two seeded 640×360 PNGs: newest page-20 card listed before page-10, both images loaded 640×360,
+  active nav item, directory text, and 375px width had no horizontal overflow (347px card).
 - **Reading-now sidebar live state + screenshot capture and AI attachment (2026-12-22).**
   `/api/health` counts now include `shelf` (`Db::shelf_count`); shelf PUT/DELETE return
   `shelf_count` and broadcast an SSE `shelf { count }` frame. The app updates health from that frame

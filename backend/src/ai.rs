@@ -34,6 +34,12 @@ pub struct AiModel {
 pub fn curated_models() -> Vec<AiModel> {
     vec![
         AiModel {
+            id: "deepseek/deepseek-v4.1-flash-1214".into(),
+            name: "DeepSeek V4.1 Flash 1214".into(),
+            provider: "DeepSeek".into(),
+            supports_images: true,
+        },
+        AiModel {
             id: "anthropic/claude-sonnet-4.5".into(),
             name: "Claude Sonnet 4.5".into(),
             provider: "Anthropic".into(),
@@ -1372,8 +1378,9 @@ mod tests {
     #[test]
     fn curated_models_all_accept_images() {
         let models = curated_models();
-        assert_eq!(models.len(), 3);
-        assert_eq!(models[0].id, "anthropic/claude-sonnet-4.5");
+        assert_eq!(models.len(), 4);
+        assert_eq!(models[0].id, "deepseek/deepseek-v4.1-flash-1214");
+        assert_eq!(default_model(), "deepseek/deepseek-v4.1-flash-1214");
         assert!(models.iter().all(|model| model.supports_images));
         assert!(
             models

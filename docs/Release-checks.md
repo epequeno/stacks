@@ -2,6 +2,24 @@
 
 [Implementation plan](Implementation-plan.md) · [Project home](Home.md)
 
+## Default model and screenshot browser verification (2026-12-22)
+
+- **Scope:** default model API/UI and saved screenshot browser against a local fixture backend;
+  no live paid OpenRouter completion.
+- **Tests:** backend 64 tests (32 library units, 6 AI integration, 13 API, 9 index, 4 text-index),
+  frontend 142 Vitest tests, desktop 8 tests; backend fmt/Clippy, frontend typecheck and build pass.
+- **Default model:** OpenRouter public catalog check found `deepseek/deepseek-v4.1-flash-1214`
+  (`DeepSeek: DeepSeek V4.1 Flash 1214`, `text+image->text`, image input); `/api/ai/status`
+  returned `default_model` and first model as that id with 4 vision models. Chromium confirmed
+  `/ask` model button label `DeepSeek V4.1 Flash 1214` and reader Ask AI select value
+  `deepseek/deepseek-v4.1-flash-1214` with four options.
+- **Screenshot browser:** seeded two PNGs via `POST /api/screenshots`; `GET /api/screenshots`
+  returned directory and newest-first listing; `/screenshots` rendered 2 cards (page-20 before
+  page-10), both thumbnails loaded at 640×360, active sidebar item, count/directory lede; mobile
+  375px had no horizontal overflow (single 347px card).
+- **Not observed:** live paid completion with DeepSeek; deleting screenshots from the browser page
+  (not requested).
+
 ## Shelf sidebar and screenshot capture verification (2026-12-22)
 
 - **Scope:** live Reading now sidebar count/star against a local fixture backend, and reader drag

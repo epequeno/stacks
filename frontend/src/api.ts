@@ -15,6 +15,7 @@ import type {
   LibrarySort,
   ReadingState,
   SavedScreenshot,
+  ScreenshotList,
 } from "./types";
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -117,6 +118,7 @@ export const api = {
     data_base64: string;
   }) =>
     request<SavedScreenshot>("/api/screenshots", jsonInit("POST", body)),
+  screenshots: () => request<ScreenshotList>("/api/screenshots"),
 
   annotations: (id: number, opts?: ApiOptions) =>
     request<Annotation[]>(

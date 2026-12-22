@@ -74,7 +74,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/events", get(global_events))
         .route("/events/stream", get(events_stream))
         .route("/rescan", post(rescan))
-        .route("/screenshots", post(save_screenshot))
+        .route("/screenshots", get(list_screenshots).post(save_screenshot))
         .route("/screenshots/{name}", get(get_screenshot))
         .route("/docs/by-hash/{hash}", get(doc_by_hash))
         .route("/docs/{id}", get(doc_detail))
@@ -202,6 +202,15 @@ struct ScreenshotRequest {
     page: Option<i64>,
     media_type: String,
     data_base64: String,
+}
+
+async fn list_screenshots(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let screenshots = crate::screenshots::list_screenshots(&state.config.screenshots_dir)
+        .map_err(ApiError::internal)?;
+    Ok(Json(json!({
+        "directory": state.config.screenshots_dir.to_string_lossy(),
+        "screenshots": screenshots,
+    })))
 }
 
 async fn save_screenshot(

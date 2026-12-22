@@ -5,7 +5,7 @@ import { Link } from "../router";
 import { Icon } from "./Icon";
 import { SubjectTree } from "./SubjectTree";
 
-type CatalogRoute = "library" | "activity" | "notfound" | "ask";
+type CatalogRoute = "library" | "activity" | "screenshots" | "notfound" | "ask";
 
 interface CatalogShellProps {
   route: CatalogRoute;
@@ -81,6 +81,7 @@ export function CatalogShell({
   const unreadActive = onLibrary && query.filter === "unread";
   const missingActive = onLibrary && query.filter === "missing";
   const activityActive = route === "activity";
+  const screenshotsActive = route === "screenshots";
   const askActive = route === "ask";
   const booksLabel = health
     ? health.books_dir.replace(/^\/home\/[^/]+\//, "~/")
@@ -167,6 +168,15 @@ export function CatalogShell({
           >
             <Icon name="activity" size={17} />
             <span className="rail-label">Activity</span>
+          </Link>
+          <Link
+            to="/screenshots"
+            className={`rail-link${screenshotsActive ? " active" : ""}`}
+            aria-current={screenshotsActive ? "page" : undefined}
+            onClick={() => closeNav(false)}
+          >
+            <Icon name="image" size={17} />
+            <span className="rail-label">Screenshots</span>
           </Link>
           <Link
             to="/ask"
