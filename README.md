@@ -148,8 +148,8 @@ to Ask AI. Browse saved captures from **Screenshots** in the sidebar or `/screen
   shelf membership, chapter mappings, extracted PDF text and the last indexed timestamp.
 - **Cache:** thumbnails and outline caches are regenerable and can be deleted.
 - **Screenshots:** saved as PNGs under `~/.local/share/book-reader/screenshots` by default.
-- **No telemetry, sync or third-party API use:** fonts, PDF.js worker assets and covers are served by
-  the loopback daemon. Only explicitly configured Ask requests leave the machine.
+- **No telemetry, cloud sync or third-party API use:** fonts, PDF.js worker assets and covers are
+  served by the loopback daemon. Only explicitly configured Ask requests leave the machine.
 - **Schema:** SQLite schema version 6. Older databases migrate automatically on startup; an
   unsupported future schema fails without resetting or replacing the database. Back up the data
   folder before major upgrades.

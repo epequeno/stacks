@@ -14,6 +14,10 @@ Deviations and choices not locked by `PLAN.md`. Append newest entries at the top
   MathMate is an AI-first Socratic math tutor with pedagogy as its primary design constraint;
   Stacks is a reading/organization-first PDF app with AI as an optional secondary assistant and no
   pedagogical guardrails or claims.
+- **Default books folder.** Changed the default from the previous personal sync path to
+  `~/Books` in config, docs, and the systemd template. `BOOK_READER_BOOKS_DIR` remains the
+  override. Existing installations that used the old default should set
+  `BOOK_READER_BOOKS_DIR` explicitly.
 
 ## Maximized desktop window and scrollable subject rail (2026-12-23)
 

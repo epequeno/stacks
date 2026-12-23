@@ -184,7 +184,7 @@ Semantics to implement exactly:
   doc that turns out to be moved in the same reconcile pass — reconcile should compute the whole pass, then emit
   events.
 - **Watcher**: recursive watch on the books root (`notify`), filter to `.pdf` paths, debounce/coalesce per path
-  with a ~500 ms idle window, then feed the same reconcile logic for those paths. Sync clients may create files via
+  with a ~500 ms idle window, then feed the same reconcile logic for those paths. Cloud sync may create files via
   temp names and rename; only act once the file is stable (size/mtime unchanged across one debounce tick, or
   `IN_CLOSE_WRITE`/`MOVED_TO` seen and readable). Never block the watcher thread on hashing large files — use a
   bounded queue/worker.
