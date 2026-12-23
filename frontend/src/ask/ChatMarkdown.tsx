@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import "katex/dist/katex.min.css";
 import type { AiSource } from "../types";
+import { normalizeMathDelimiters } from "./math";
 
 interface MarkdownNode {
   type: string;
@@ -71,6 +72,7 @@ export function ChatMarkdown({
     () => [remarkGfm, remarkMath, citationRemarkPlugin(sources, citationPrefix)],
     [sources, citationPrefix],
   );
+  const renderedText = useMemo(() => normalizeMathDelimiters(text), [text]);
   return (
     <div className="ask-markdown">
       <ReactMarkdown
@@ -119,7 +121,7 @@ export function ChatMarkdown({
           },
         }}
       >
-        {text}
+        {renderedText}
       </ReactMarkdown>
     </div>
   );
