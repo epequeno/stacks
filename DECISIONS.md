@@ -2,6 +2,19 @@
 
 Deviations and choices not locked by `PLAN.md`. Append newest entries at the top.
 
+## MIT license, public README and MathMate comparison (2026-12-23)
+
+- **License.** Project is MIT-licensed (`LICENSE`, Cargo/package metadata). Bundled fonts keep
+  their OFL notices; dependencies keep their own licenses.
+- **README.** Rewritten as a public-facing overview: pitch, features, requirements, quick start,
+  configuration, desktop install/env file, Ask setup, data/privacy, limitations, development docs
+  and license. Corrected screenshot storage wording, removed the stale "daemon must already be
+  running" desktop-run claim, and updated schema documentation to v6 (`app_meta`).
+- **MathMate distinction.** Added `docs/Stacks-and-MathMate.md` and linked it from the README:
+  MathMate is an AI-first Socratic math tutor with pedagogy as its primary design constraint;
+  Stacks is a reading/organization-first PDF app with AI as an optional secondary assistant and no
+  pedagogical guardrails or claims.
+
 ## Maximized desktop window and scrollable subject rail (2026-12-23)
 
 - **Window.** `stacks-desktop` builds the main window with `.maximized(true)` so the sidebar

@@ -2,6 +2,7 @@
   "name": "book-reader-frontend",
   "private": true,
   "version": "0.1.0",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "copy-assets": "node scripts/copy-pdf-assets.mjs",

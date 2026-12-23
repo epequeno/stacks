@@ -8,6 +8,7 @@ Open this repository’s `docs/` folder with **Open folder as vault** in Obsidia
 - [Chapter notes](Chapter-notes.md) — Design B9–B11: link one Obsidian folder per book and choose the right chapter file.
 - [Citations](Citations.md) — Design B8: open a passage without losing your place.
 - [Release checks](Release-checks.md) — fixtures, upgrade checks and end-to-end walkthroughs.
+- [Stacks and MathMate](Stacks-and-MathMate.md) — how Stacks differs from the separate MathMate tutoring project.
 
 ## Source of truth
 
