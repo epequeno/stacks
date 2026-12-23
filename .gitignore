@@ -9,7 +9,7 @@ dist/
 .DS_Store
 backend/test-tmp/
 frontend/public/pdfjs/
-screenshots/
+/screenshots/
 
 # Share only the project vault's portable note settings.
 /docs/.obsidian/*
