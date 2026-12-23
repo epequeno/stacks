@@ -2,6 +2,29 @@
 
 Deviations and choices not locked by `PLAN.md`. Append newest entries at the top.
 
+## Desktop user install and icon (2026-12-23)
+
+- **User install.** `just install-desktop` runs `desktop/install.sh`, which copies `book-reader`,
+  `stacks-desktop`, `desktop/run.sh` and `frontend/dist` into `${XDG_DATA_HOME:-~/.local/share}/stacks`,
+  installs `stacks.svg` plus 16–512px PNGs into `~/.local/share/icons/hicolor` as
+  `local.stacks.book-reader`, and writes `~/.local/share/applications/local.stacks.book-reader.desktop`
+  with `Exec` pointing at the installed `run.sh` and `StartupWMClass=stacks-desktop` for X11 (the
+  Wayland app id is the Tauri identifier `local.stacks.book-reader`, matching the desktop id).
+  `run.sh` now detects the installed layout from `bin/stacks-desktop` and defaults installed
+  screenshots to `~/.local/share/stacks/screenshots`. `just uninstall-desktop` removes only the
+  installed binaries, launcher, desktop entry and icons; library data under `~/.local/share/book-reader`
+  and cache under `~/.cache/book-reader` are kept. Verified install and uninstall against real user
+  dirs and an isolated `XDG_DATA_HOME`, launched via `gtk-launch` (installed daemon started,
+  `/api/health` returned ok, installed SPA served), confirmed X11 WM_CLASS
+  `stacks-desktop`/`Stacks-desktop`, and `Gtk.IconTheme` resolved 16/48/256px from the installed user
+  hicolor directory.
+- **Icon.** Replaced the 256px paper-and-sienna open book with a full-bleed `#192129` square carrying
+  three stacked `#eef3f8` books and one `#9bc0ff` bookmark ribbon (existing dark-theme tokens). SVG
+  master is `desktop/icons/stacks.svg`; `just desktop-icons` renders 16/24/32/48/64/128/256/512 RGBA
+  PNGs via headless Chrome and Pillow into `desktop/icons/hicolor` and `desktop/icons/icon.png`
+  (Tauri requires RGBA). No baked corner radius so the GNOME dock mask applies once. Inspected
+  512px, 48px and 24px renders; GNOME Shell's own dock rendering was not screenshot-verified.
+
 ## Grid default and last-index timestamp (2026-12-22)
 
 - **Default view is grid.** `DEFAULT_LIBRARY_QUERY.view` is now `grid`; URLs omit the default grid

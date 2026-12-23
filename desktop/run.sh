@@ -1,9 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DESKTOP_BIN="$ROOT/desktop/target/release/stacks-desktop"
-BACKEND_BIN="$ROOT/backend/target/release/book-reader"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -x "$SCRIPT_DIR/bin/stacks-desktop" && -x "$SCRIPT_DIR/bin/book-reader" ]]; then
+  # Installed layout created by desktop/install.sh.
+  DESKTOP_BIN="${STACKS_DESKTOP_BIN:-$SCRIPT_DIR/bin/stacks-desktop}"
+  BACKEND_BIN="${STACKS_BACKEND_BIN:-$SCRIPT_DIR/bin/book-reader}"
+  FRONTEND_DIST="${BOOK_READER_FRONTEND_DIST:-$SCRIPT_DIR/frontend/dist}"
+  SCREENSHOTS_DIR="${BOOK_READER_SCREENSHOTS_DIR:-$SCRIPT_DIR/screenshots}"
+else
+  ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+  DESKTOP_BIN="${STACKS_DESKTOP_BIN:-$ROOT/desktop/target/release/stacks-desktop}"
+  BACKEND_BIN="${STACKS_BACKEND_BIN:-$ROOT/backend/target/release/book-reader}"
+  FRONTEND_DIST="${BOOK_READER_FRONTEND_DIST:-$ROOT/frontend/dist}"
+  SCREENSHOTS_DIR="${BOOK_READER_SCREENSHOTS_DIR:-$ROOT/screenshots}"
+fi
 
 BASE_URL="${BOOK_READER_URL:-http://127.0.0.1:${BOOK_READER_PORT:-7766}/}"
 ORIGIN="$(printf '%s' "$BASE_URL" | sed -E 's#^(https?://[^/]+).*#\1#')"
@@ -27,14 +38,14 @@ else
 fi
 
 if [[ ! -x "$BACKEND_BIN" ]]; then
-  echo "Stacks desktop: release backend not found at $BACKEND_BIN; run 'just backend-release' first." >&2
+  echo "Stacks desktop: backend not found at $BACKEND_BIN; run 'just backend-release' or reinstall." >&2
   exit 1
 fi
 
 LOG_FILE="${TMPDIR:-/tmp}/stacks-backend-${DAEMON_PORT}.log"
 BOOK_READER_PORT="$DAEMON_PORT" \
-  BOOK_READER_FRONTEND_DIST="${BOOK_READER_FRONTEND_DIST:-$ROOT/frontend/dist}" \
-  BOOK_READER_SCREENSHOTS_DIR="${BOOK_READER_SCREENSHOTS_DIR:-$ROOT/screenshots}" \
+  BOOK_READER_FRONTEND_DIST="$FRONTEND_DIST" \
+  BOOK_READER_SCREENSHOTS_DIR="$SCREENSHOTS_DIR" \
   "$BACKEND_BIN" >"$LOG_FILE" 2>&1 &
 BACKEND_PID=$!
 

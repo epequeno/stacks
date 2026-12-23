@@ -54,6 +54,18 @@ desktop-run: backend-release desktop-build
 desktop-smoke: frontend-build
   cd desktop && cargo run --example webkit_smoke
 
+# Regenerate desktop icon PNGs from desktop/icons/stacks.svg
+desktop-icons:
+  bash desktop/icons/render.sh
+
+# Install Stacks (desktop shell, daemon, icons, launcher) into ~/.local/share/stacks
+install-desktop: backend-release desktop-build
+  bash desktop/install.sh
+
+# Remove the user install created by install-desktop
+uninstall-desktop:
+  bash desktop/install.sh --uninstall
+
 # Build backend and frontend
 build: backend-build frontend-build
 

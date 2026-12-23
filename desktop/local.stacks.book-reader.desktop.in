@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Stacks
+Comment=Local book reader
+Exec="@RUN_SH@"
+Icon=local.stacks.book-reader
+Terminal=false
+Categories=Office;Viewer;
+Keywords=books;pdf;reader;library;
+StartupNotify=true
+StartupWMClass=stacks-desktop
