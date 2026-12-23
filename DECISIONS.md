@@ -18,12 +18,14 @@ Deviations and choices not locked by `PLAN.md`. Append newest entries at the top
   `/api/health` returned ok, installed SPA served), confirmed X11 WM_CLASS
   `stacks-desktop`/`Stacks-desktop`, and `Gtk.IconTheme` resolved 16/48/256px from the installed user
   hicolor directory.
-- **Icon.** Replaced the 256px paper-and-sienna open book with a full-bleed `#192129` square carrying
-  three stacked `#eef3f8` books and one `#9bc0ff` bookmark ribbon (existing dark-theme tokens). SVG
-  master is `desktop/icons/stacks.svg`; `just desktop-icons` renders 16/24/32/48/64/128/256/512 RGBA
-  PNGs via headless Chrome and Pillow into `desktop/icons/hicolor` and `desktop/icons/icon.png`
-  (Tauri requires RGBA). No baked corner radius so the GNOME dock mask applies once. Inspected
-  512px, 48px and 24px renders; GNOME Shell's own dock rendering was not screenshot-verified.
+- **Icon.** Replaced the 256px paper-and-sienna open book with Option 05 ("Isometric Folios" from
+  design exploration): a full-bleed `#192129` square carrying three stacked isometric volumes in
+  white (`#FFFFFF`/`#C7D2DE`), cobalt (`#174ED1`/`#10399E`) and slate (`#52657A`/`#2D3A49`) with a
+  gold (`#D8AC2C`) bookmark ribbon. SVG master is `desktop/icons/stacks.svg`; `just desktop-icons`
+  renders 16/24/32/48/64/128/256/512 RGBA PNGs via headless Chrome and Pillow into
+  `desktop/icons/hicolor` and `desktop/icons/icon.png` (Tauri requires RGBA). No baked corner radius
+  so the GNOME dock mask applies once. Inspected 512px and 48px renders; GNOME Shell's own dock
+  rendering was not screenshot-verified.
 
 ## Grid default and last-index timestamp (2026-12-22)
 

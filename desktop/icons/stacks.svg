@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Stacks">
   <rect width="512" height="512" fill="#192129"/>
-  <path d="M322 192V66l28 32 28-32v126z" fill="#9bc0ff"/>
-  <rect x="100" y="384" width="328" height="84" rx="16" fill="#eef3f8"/>
-  <rect x="84" y="276" width="328" height="84" rx="16" fill="#eef3f8"/>
-  <rect x="116" y="168" width="328" height="84" rx="16" fill="#eef3f8"/>
-  <rect x="124" y="186" width="12" height="48" rx="6" fill="#192129"/>
-  <rect x="92" y="294" width="12" height="48" rx="6" fill="#192129"/>
-  <rect x="108" y="402" width="12" height="48" rx="6" fill="#192129"/>
+  <path d="M92 356 L256 424 L420 356 L420 386 L256 454 L92 386 Z" fill="#2D3A49"/>
+  <path d="M256 288 L420 356 L256 424 L92 356 Z" fill="#52657A"/>
+  <path d="M92 268 L256 336 L420 268 L420 298 L256 366 L92 298 Z" fill="#10399E"/>
+  <path d="M256 200 L420 268 L256 336 L92 268 Z" fill="#174ED1"/>
+  <path d="M92 178 L256 246 L420 178 L420 208 L256 276 L92 208 Z" fill="#C7D2DE"/>
+  <path d="M256 110 L420 178 L256 246 L92 178 Z" fill="#FFFFFF"/>
+  <path d="M312 132 L356 150 L356 246 L334 226 L312 246 Z" fill="#D8AC2C"/>
 </svg>
