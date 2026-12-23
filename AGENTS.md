@@ -18,8 +18,7 @@ negotiable. Record deviations and new choices in `DECISIONS.md` as you make them
 - **`just` for project automation.** Not Makefiles. Keep recipes in the root `justfile` and use them for build,
   test, lint, run, and dev workflows. Add a recipe when a command is needed repeatedly, and document it via
   `just --list`.
-- **Version control.** Use `git` (or `git` if installed) for normal VCS work and commit per milestone with a
-  short message.
+- **Version control.** Use `git` for normal VCS work and commit per milestone with a short message.
 - **Observed verification.** Run the backend and curl endpoints; drive the UI in Chromium; report measured
   numbers (PDF count, scan wall time, DB size, thumbnail throughput). For native-shell changes, also exercise
   the Tauri window under WebKitGTK and verify PDF.js canvas/worker rendering (`just desktop-smoke` with a

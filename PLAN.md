@@ -28,7 +28,7 @@ packaging (Flatpak/deb/AppImage), multi-user/auth, backups.
 | PDF viewer | `pdfjs-dist` (PDF.js) in the browser; render on canvas; backend serves PDF bytes with HTTP Range |
 | Covers | Generated server-side with `pdftoppm` at index time into a cache; PDF.js is not used for thumbnails |
 | Storage | SQLite (WAL, `rusqlite` with bundled SQLite) in `$XDG_DATA_HOME/book-reader/library.db`; thumbnails in `$XDG_CACHE_HOME/book-reader/thumbs/` |
-| Identity | A document is identified by the **blake3 hash of its bytes**, not its path. paths may change when files are renamed or moved; history, reading state, and annotations attach to the hash. |
+| Identity | A document is identified by the **blake3 hash of its bytes**, not its path. Paths may change when files are renamed or moved; history, reading state, and annotations attach to the hash. |
 | Annotations | Local sidecar DB only; highlights stored as quads in PDF user-space coordinates, never screen pixels |
 | App shell | None initially. Backend serves the SPA; UI is developed and verified in Chromium against the backend. A Tauri (or Electron) shell may wrap the same URL in a later phase. |
 | Scope | Single user, local only |
