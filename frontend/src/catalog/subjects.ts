@@ -22,7 +22,7 @@ export function buildSubjectTree(dirs: DirCount[]): SubjectNode[] {
   const roots: SubjectNode[] = [];
   const byPath = new Map<string, SubjectNode>();
 
-  const ensure = (parts: string[]): SubjectNode => {
+  const ensure = (parts: string[]): SubjectNode | null => {
     let siblings = roots;
     let current: SubjectNode | null = null;
     for (let i = 0; i < parts.length; i++) {
@@ -36,13 +36,13 @@ export function buildSubjectTree(dirs: DirCount[]): SubjectNode[] {
       current = node;
       siblings = node.children;
     }
-    return current!;
+    return current;
   };
 
   for (const dir of dirs) {
     const parts = dir.path.split("/").filter(Boolean);
-    if (parts.length === 0) continue;
-    ensure(parts).count = dir.count;
+    const node = ensure(parts);
+    if (node) node.count = dir.count;
   }
 
   sortTree(roots);

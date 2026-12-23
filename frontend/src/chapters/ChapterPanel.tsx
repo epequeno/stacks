@@ -290,12 +290,13 @@ export function ChapterPanel({
       setManualErrors(validation);
       return;
     }
+    const newChapter = parsed.chapter;
     setRows((current) => [
       ...current,
       {
-        first_page: String(parsed.chapter!.first_page),
-        last_page: String(parsed.chapter!.last_page),
-        filename: parsed.chapter!.filename,
+        first_page: String(newChapter.first_page),
+        last_page: String(newChapter.last_page),
+        filename: newChapter.filename,
       },
     ]);
     setManualErrors([]);

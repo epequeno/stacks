@@ -911,3 +911,50 @@ async fn chat_reader_focus_includes_current_page_and_selected_text() {
     }
     mock.abort();
 }
+
+#[tokio::test]
+async fn conversation_and_attachment_endpoints_reject_invalid_ids_and_traversal() {
+    let env = setup(Some("test-key"), "http://127.0.0.1:1").await;
+    let secret = env.state.config.data_dir.join("secret.png");
+    fs::create_dir_all(&env.state.config.data_dir).unwrap();
+    fs::write(&secret, b"secret-bytes").unwrap();
+
+    // Invalid conversation ID on DELETE returns 400; missing valid ID returns 404.
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .method("DELETE")
+            .uri("/api/ai/conversations/..%2Fescape")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .method("DELETE")
+            .uri("/api/ai/conversations/missing-conv-id")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Invalid conversation ID or attachment traversal returns 404 without leaking files.
+    for uri in [
+        "/api/ai/conversations/..%2Fescape",
+        "/api/ai/conversations/..%2Fescape/attachments/secret.png",
+        "/api/ai/conversations/valid-id/attachments/..%2F..%2Fsecret.png",
+        "/api/ai/conversations/valid-id/attachments/bad.svg",
+    ] {
+        let (status, _, body) = send(
+            &env.app,
+            Request::builder().uri(uri).body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "uri={uri}");
+        assert!(!body.windows(12).any(|w| w == b"secret-bytes"));
+    }
+}

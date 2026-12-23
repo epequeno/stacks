@@ -106,12 +106,6 @@ export default function App() {
     }
   }, [rescanState]);
 
-  const healthStatus = health
-    ? health.indexing
-      ? `Indexing… ${health.counts.indexed} of ${health.counts.documents}`
-      : `${health.counts.indexed} books${health.counts.missing ? ` · ${health.counts.missing} missing` : ""}`
-    : null;
-
   if (route.name === "ask") {
     return (
       <Ask

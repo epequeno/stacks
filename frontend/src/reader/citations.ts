@@ -112,7 +112,7 @@ export function buildCitationUrl(
 }
 
 export function escapeMarkdownText(text: string): string {
-  return text.replace(/[\\`*_{}\[\]()#+\-.!|>~<]/g, "\\$&");
+  return text.replace(/[\\`*_{}[\]()#+\-.!|>~<]/g, "\\$&");
 }
 
 export interface CitationMarkdownInput {

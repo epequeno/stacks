@@ -32,9 +32,9 @@ const toc: TocEntry[] = [
 const pageCount = 220;
 const inferred = inferChapters(toc, pageCount);
 const chapters = inferred.chapters.map((chapter) => ({
-  first_page: chapter.first_page!,
-  last_page: chapter.last_page!,
-  filename: chapter.filename!,
+  first_page: chapter.first_page ?? 0,
+  last_page: chapter.last_page ?? 0,
+  filename: chapter.filename ?? "",
 }));
 
 describe("chapter inference", () => {

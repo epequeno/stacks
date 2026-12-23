@@ -767,7 +767,7 @@ export function Ask({
     const files = Array.from(event.clipboardData.items)
       .filter((item) => item.kind === "file")
       .map((item) => item.getAsFile())
-      .filter((file): file is File => file != null && file.type.startsWith("image/"));
+      .filter((file): file is File => Boolean(file?.type.startsWith("image/")));
     if (files.length > 0) {
       event.preventDefault();
       void addFiles(files);

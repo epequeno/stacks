@@ -187,8 +187,9 @@ Detailed verification notes and environment checks are in
 - [AGENTS.md](AGENTS.md) — contributor and agent workflow rules
 - [docs/Stacks-and-MathMate.md](docs/Stacks-and-MathMate.md) — relationship to the MathMate project
 
-Run `just test` for the unit and integration suites and `just check-backend`,
-`just check-frontend` and `just check-desktop` for lint/type checks. Never point destructive tests
+Run `just check` for all lint, type, unit, integration and script checks, `just audit` for Rust
+(`cargo-deny`) and npm security/license checks, and `just e2e-test` for the headless Chromium smoke
+test against an isolated temp fixture daemon. Never point destructive tests
 at a configured library; use an isolated fixture under the ignored `backend/test-tmp/` with separate
 books, data and cache folders.
 

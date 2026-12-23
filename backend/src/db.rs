@@ -2019,6 +2019,103 @@ mod tests {
         assert_eq!(db.annotation_counts(id).unwrap().highlight, 0);
     }
 
+    #[test]
+    fn migrations_v3_v4_v5_upgrade_to_v6_and_preserve_data() {
+        for start_version in [3_i64, 4, 5] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(format!("v{start_version}.db"));
+            {
+                let conn = Connection::open(&path).unwrap();
+                conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+                conn.execute_batch(V2_SCHEMA_FOR_TEST).unwrap();
+                conn.execute_batch(CHAPTER_SCHEMA).unwrap();
+                if start_version >= 4 {
+                    conn.execute_batch(SHELF_SCHEMA).unwrap();
+                }
+                if start_version >= 5 {
+                    conn.execute_batch(TEXT_INDEX_SCHEMA).unwrap();
+                }
+                conn.pragma_update(None, "user_version", start_version)
+                    .unwrap();
+                conn.execute(
+                    "INSERT INTO documents (id, hash, path, size, mtime_ms, pages, added_ms, last_seen_ms)
+                     VALUES (1, 'h-mig', 'math/book.pdf', 100, 10, 120, 1, 1)",
+                    [],
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO book_folders (doc_id, vault, folder, updated_ms)
+                     VALUES (1, 'Vault', 'Books/Math', 10)",
+                    [],
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO chapter_notes (doc_id, first_page, last_page, filename)
+                     VALUES (1, 1, 50, '01 - Intro.md')",
+                    [],
+                )
+                .unwrap();
+                if start_version >= 4 {
+                    conn.execute(
+                        "INSERT INTO shelf_items (doc_id, added_ms) VALUES (1, 20)",
+                        [],
+                    )
+                    .unwrap();
+                }
+                if start_version >= 5 {
+                    conn.execute(
+                        "INSERT INTO doc_text_index (doc_id, pages, chars, indexed_ms, status, error)
+                         VALUES (1, 1, 18, 30, 'indexed', NULL)",
+                        [],
+                    )
+                    .unwrap();
+                    conn.execute(
+                        "INSERT INTO doc_pages_fts (doc_id, page, text) VALUES (1, 1, 'eigenvalues matrix')",
+                        [],
+                    )
+                    .unwrap();
+                }
+            }
+
+            let db = Db::open(&path).unwrap();
+            let folder = db.book_folder(1).unwrap().expect("book folder preserved");
+            assert_eq!(folder.chapters[0].filename, "01 - Intro.md");
+            if start_version >= 4 {
+                assert_eq!(db.shelf_count().unwrap(), 1);
+            } else {
+                db.set_shelved(1, true, 40).unwrap();
+                assert_eq!(db.shelf_count().unwrap(), 1);
+            }
+            if start_version >= 5 {
+                let hits = db.search_text_pages("eigenvalues", 5, 20).unwrap();
+                assert_eq!(hits.len(), 1);
+            } else {
+                let saved = db
+                    .replace_text_index(
+                        1,
+                        "h-mig",
+                        &[crate::text_index::ExtractedPage {
+                            page: 1,
+                            text: "eigenvalues matrix".into(),
+                        }],
+                        50,
+                    )
+                    .unwrap();
+                assert!(saved);
+                assert_eq!(db.search_text_pages("eigenvalues", 5, 20).unwrap().len(), 1);
+            }
+            db.set_last_indexed_ms(99_000).unwrap();
+            assert_eq!(db.last_indexed_ms().unwrap(), Some(99_000));
+            drop(db);
+
+            let conn = Connection::open(&path).unwrap();
+            let version: i64 = conn
+                .query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(version, 6);
+        }
+    }
+
     const V1_FULL_SCHEMA_FOR_TEST: &str = r#"
 CREATE TABLE documents (
   id INTEGER PRIMARY KEY,

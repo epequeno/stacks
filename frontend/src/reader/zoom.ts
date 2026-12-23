@@ -22,7 +22,7 @@ export function effectiveScale(
 
 export function persistedZoom(
   mode: ZoomMode,
-  fitWidth: number,
+  _fitWidth: number,
   fitPage: number,
 ): number | null {
   if (mode === "fit-width") return null;

@@ -101,18 +101,21 @@ export function draftToMapping(
 }
 
 export function chaptersFromInference(inference: ChapterInference): ChapterNote[] {
-  return inference.chapters
-    .filter(
-      (chapter) =>
-        chapter.first_page != null &&
-        chapter.last_page != null &&
-        chapter.filename != null,
-    )
-    .map((chapter) => ({
-      first_page: chapter.first_page!,
-      last_page: chapter.last_page!,
-      filename: chapter.filename!,
-    }));
+  const out: ChapterNote[] = [];
+  for (const chapter of inference.chapters) {
+    if (
+      chapter.first_page != null &&
+      chapter.last_page != null &&
+      chapter.filename != null
+    ) {
+      out.push({
+        first_page: chapter.first_page,
+        last_page: chapter.last_page,
+        filename: chapter.filename,
+      });
+    }
+  }
+  return out;
 }
 
 export function rowsFromInference(inference: ChapterInference): ChapterRowDraft[] {

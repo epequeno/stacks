@@ -215,6 +215,12 @@ mod tests {
             text_index,
             ai,
         };
+        // Ensure concurrent reconcile calls skip while indexing is already active.
+        state.indexing.store(true, Ordering::SeqCst);
+        let skipped = run_reconcile(&state, HashSet::new()).await.unwrap();
+        assert!(skipped.is_none());
+        state.indexing.store(false, Ordering::SeqCst);
+
         let error = run_reconcile(&state, HashSet::new()).await.unwrap_err();
         assert!(error.contains("reconcile failed"), "{error}");
         let mut saw_active = false;

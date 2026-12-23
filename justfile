@@ -24,7 +24,7 @@ backend-run:
 
 # Install frontend dependencies
 frontend-install:
-    cd frontend && npm install
+    cd frontend && if [ ! -d node_modules ]; then npm ci; fi
 
 # Build frontend SPA into frontend/dist
 frontend-build: frontend-install
@@ -34,13 +34,18 @@ frontend-build: frontend-install
 frontend-test: frontend-install
     cd frontend && npm test
 
+# Run browser E2E smoke suite against an isolated temp fixture daemon
+e2e-test: backend-build frontend-build
+    cd frontend && npm run test:e2e
+
 # Run Vite dev server (proxies /api to 127.0.0.1:7766)
 frontend-dev: frontend-install
   cd frontend && npm run dev
 
-# Run desktop shell unit tests
+# Run desktop shell unit tests and isolated launcher/installer script tests
 desktop-test:
   cd desktop && cargo test
+  bash desktop/tests/scripts.sh
 
 # Build Tauri desktop shell (Linux WebKitGTK)
 desktop-build: frontend-build
@@ -69,12 +74,13 @@ uninstall-desktop:
 # Build backend and frontend
 build: backend-build frontend-build
 
-# Run all tests
+# Run all unit/integration/script tests
 test: backend-test frontend-test desktop-test
 
-# Format and lint desktop shell
+# Format and lint desktop shell and scripts
 check-desktop:
   cd desktop && cargo fmt --check && cargo clippy --all-targets -- -D warnings
+  bash -n desktop/run.sh desktop/install.sh desktop/tests/scripts.sh
 
 # Run backend against the configured books folder using the built frontend
 run: build
@@ -84,6 +90,15 @@ run: build
 check-backend:
     cd backend && cargo fmt --check && cargo clippy --all-targets -- -D warnings
 
-# Typecheck frontend
+# Typecheck and lint frontend
 check-frontend: frontend-install
-    cd frontend && npx tsc --noEmit
+    cd frontend && npx tsc --noEmit && npm run lint
+
+# Audit Rust (cargo-deny) and npm dependencies
+audit: frontend-install
+    cargo deny --manifest-path backend/Cargo.toml check
+    cargo deny --manifest-path desktop/Cargo.toml check
+    cd frontend && npm audit --audit-level=high
+
+# Run all static checks and unit/integration tests
+check: check-backend check-frontend check-desktop test

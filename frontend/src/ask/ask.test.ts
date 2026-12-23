@@ -63,7 +63,7 @@ describe("Ask stream parser", () => {
       { type: "delta", text: "Hel" },
     ]);
     expect(first.rest).toBe('data: {"type":"del');
-    const second = parseSseBuffer(first.rest + 'ta","text":"lo"}\n\n');
+    const second = parseSseBuffer(`${first.rest}ta","text":"lo"}\n\n`);
     expect(second.events).toEqual([{ type: "delta", text: "lo" }]);
     expect(second.rest).toBe("");
   });

@@ -30,7 +30,6 @@ import { copyText } from "./clipboard";
 import {
   clamp,
   clientRectsToPdfQuads,
-  offsetToPdfY,
   pdfPointToPageFractions,
   pdfYToOffset,
   quadToCssRect,
@@ -258,14 +257,10 @@ function PageView({
           if (dest == null) continue;
           const targetPage = await resolveDestPage(pdfDoc, dest);
           if (!targetPage) continue;
-          const r = vp.convertToViewportRectangle(a.rect as number[]);
-          const left = Math.min(r[0], r[2]);
-          const top = Math.min(r[1], r[3]);
+          const rect = a.rect as number[];
+          const box = quadToCssRect([rect[0], rect[1], rect[2], rect[3]], vp);
           out.push({
-            left,
-            top,
-            width: Math.abs(r[2] - r[0]),
-            height: Math.abs(r[3] - r[1]),
+            ...box,
             page: targetPage,
           });
         }
@@ -291,13 +286,14 @@ function PageView({
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
     const range = sel.getRangeAt(0);
-    const textDiv = divRef.current?.querySelector(".textLayer");
-    if (!textDiv || !textDiv.contains(range.commonAncestorContainer)) return;
+    const pageEl = divRef.current;
+    const textDiv = pageEl?.querySelector(".textLayer");
+    if (!pageEl || !textDiv?.contains(range.commonAncestorContainer)) return;
     const rects = Array.from(range.getClientRects()).filter(
       (r) => r.width > 1 && r.height > 1,
     );
     if (rects.length === 0) return;
-    const pageRect = divRef.current!.getBoundingClientRect();
+    const pageRect = pageEl.getBoundingClientRect();
     const boxes: RectBox[] = rects.map((r) => ({
       left: r.left,
       top: r.top,
@@ -589,7 +585,6 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   // and restored positions are exact before pages become visible.
   useEffect(() => {
     let cancelled = false;
-    let loadedDoc: PDFDocumentProxy | null = null;
     setError(null);
     setRestored(false);
     setPdfDoc(null);
@@ -606,10 +601,9 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     task.promise
       .then(async (doc) => {
         if (cancelled) {
-          void doc.destroy();
+          void task.destroy();
           return;
         }
-        loadedDoc = doc;
         const allDims: Record<number, Dims> = {};
         const allViewports: Record<number, PdfViewportTransformLike> = {};
         let firstDims: Dims | null = null;
@@ -640,7 +634,6 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       });
     return () => {
       cancelled = true;
-      if (loadedDoc) void loadedDoc.destroy();
       void task.destroy();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

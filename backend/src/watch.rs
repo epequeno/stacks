@@ -43,6 +43,39 @@ impl Coalescer {
     }
 }
 
+pub(crate) fn watch_keys_for_event(books_dir: &std::path::Path, event: &Event) -> Vec<String> {
+    // Our own scans, hashing, and thumbnail jobs open files; only real
+    // content/name changes matter.
+    if matches!(
+        event.kind,
+        notify::EventKind::Access(_) | notify::EventKind::Other
+    ) {
+        return Vec::new();
+    }
+    let mut keys = Vec::new();
+    for path in &event.paths {
+        let Ok(rel) = path.strip_prefix(books_dir) else {
+            tracing::debug!(?event.kind, ?path, "watch event outside root");
+            continue;
+        };
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        if rel_str.is_empty() || rel_str.split('/').any(|seg| seg.starts_with('.')) {
+            continue;
+        }
+        let is_pdf = path
+            .extension()
+            .map(|e| e.eq_ignore_ascii_case("pdf"))
+            .unwrap_or(false);
+        if is_pdf {
+            keys.push(rel_str);
+        } else if path.is_dir() {
+            // Directory creates/renames can move PDFs inside; full rescan.
+            keys.push("__full__".into());
+        }
+    }
+    keys
+}
+
 pub fn start_watcher(state: AppState) -> Result<(), String> {
     let books_dir = state.config.books_dir.clone();
     let (event_tx, event_rx) = mpsc::channel::<notify::Result<Event>>();
@@ -64,34 +97,9 @@ pub fn start_watcher(state: AppState) -> Result<(), String> {
             loop {
                 match event_rx.recv_timeout(Duration::from_millis(100)) {
                     Ok(Ok(event)) => {
-                        // Our own scans, hashing, and thumbnail jobs open files; only real
-                        // content/name changes matter.
-                        if !matches!(
-                            event.kind,
-                            notify::EventKind::Access(_) | notify::EventKind::Other
-                        ) {
-                            for path in &event.paths {
-                                let Ok(rel) = path.strip_prefix(&books_dir) else {
-                                    tracing::debug!(?event.kind, ?path, "watch event outside root");
-                                    continue;
-                                };
-                                let rel_str = rel.to_string_lossy().replace('\\', "/");
-                                if rel_str.is_empty() || rel_str.starts_with('.') {
-                                    continue;
-                                }
-                                let is_pdf = path
-                                    .extension()
-                                    .map(|e| e.eq_ignore_ascii_case("pdf"))
-                                    .unwrap_or(false);
-                                if is_pdf {
-                                    tracing::debug!(?event.kind, %rel_str, "watcher marked pdf");
-                                    coalescer.mark(&rel_str, now_ms());
-                                } else if path.is_dir() {
-                                    // Directory creates/renames can move PDFs inside; full rescan.
-                                    tracing::debug!(?event.kind, %rel_str, "watcher marked dir");
-                                    coalescer.mark("__full__", now_ms());
-                                }
-                            }
+                        for key in watch_keys_for_event(&books_dir, &event) {
+                            tracing::debug!(?event.kind, %key, "watcher marked");
+                            coalescer.mark(&key, now_ms());
                         }
                     }
                     Ok(Err(e)) => tracing::warn!("watcher error: {e}"),
@@ -117,7 +125,12 @@ pub fn start_watcher(state: AppState) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::Coalescer;
+    use std::path::PathBuf;
+
+    use notify::event::{AccessKind, CreateKind, ModifyKind};
+    use notify::{Event, EventKind};
+
+    use super::{Coalescer, watch_keys_for_event};
 
     #[test]
     fn waits_for_idle_window() {
@@ -146,5 +159,33 @@ mod tests {
         assert!(c.has_pending());
         assert_eq!(c.ready(150), vec!["a.pdf"]);
         assert!(!c.has_pending());
+    }
+
+    #[test]
+    fn event_filter_ignores_access_dotfiles_non_pdfs_and_outside_paths() {
+        let root = tempfile::tempdir().unwrap();
+        let sub = root.path().join("math");
+        std::fs::create_dir_all(&sub).unwrap();
+
+        let access =
+            Event::new(EventKind::Access(AccessKind::Any)).add_path(root.path().join("a.pdf"));
+        assert!(watch_keys_for_event(root.path(), &access).is_empty());
+
+        let create_pdf = Event::new(EventKind::Create(CreateKind::File))
+            .add_path(sub.join("Book.PDF"))
+            .add_path(sub.join("notes.txt"))
+            .add_path(sub.join(".hidden.pdf"))
+            .add_path(root.path().join(".git/a.pdf"))
+            .add_path(PathBuf::from("/outside/other.pdf"));
+        assert_eq!(
+            watch_keys_for_event(root.path(), &create_pdf),
+            vec!["math/Book.PDF"]
+        );
+
+        let dir_modify = Event::new(EventKind::Modify(ModifyKind::Any)).add_path(sub);
+        assert_eq!(
+            watch_keys_for_event(root.path(), &dir_modify),
+            vec!["__full__"]
+        );
     }
 }

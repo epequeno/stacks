@@ -1,3 +1,5 @@
+mod common;
+
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
@@ -1551,4 +1553,355 @@ async fn shelf_pin_filter_detail_and_removal() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn library_dirs_doc_events_and_validation() {
+    let env = setup().await;
+    let a = env
+        .state
+        .db
+        .insert_document("hash-lib-a", "math/calculus/a.pdf", 200, 10, 100)
+        .unwrap();
+    let b = env
+        .state
+        .db
+        .insert_document("hash-lib-b", "cs/systems/b.pdf", 300, 20, 200)
+        .unwrap();
+    env.state
+        .db
+        .update_document_metadata(a, Some(100), Some("Alpha Calculus"), Some("Ada"))
+        .unwrap();
+    env.state
+        .db
+        .update_document_metadata(b, Some(50), Some("Beta Systems"), Some("Grace"))
+        .unwrap();
+    env.state.db.add_event(a, "added", 100, None).unwrap();
+    env.state.db.add_event(a, "opened", 150, None).unwrap();
+
+    // Invalid sort and filter are rejected with 400.
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .uri("/api/library?sort=bogus")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .uri("/api/library?filter=bogus")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Search + sort + dir filtering work over HTTP.
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri("/api/library?dir=math&q=Alpha&sort=title&limit=10&offset=0")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let rows = list.as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], a);
+    assert_eq!(rows[0]["title"], "Alpha Calculus");
+
+    // /api/dirs returns folder counts.
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri("/api/dirs")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let dirs: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let paths: Vec<&str> = dirs
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["path"].as_str())
+        .collect();
+    assert!(paths.contains(&"math/calculus"));
+    assert!(paths.contains(&"cs/systems"));
+
+    // /api/docs/{id}/events returns per-doc events and 404 for unknown doc.
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/{a}/events?limit=1"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let events: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(events.as_array().unwrap().len(), 1);
+    assert_eq!(events[0]["kind"], "opened");
+
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .uri("/api/docs/9999/events")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn path_traversal_and_missing_file_boundaries_are_enforced() {
+    let mut env = setup().await;
+    let dist = env._root.path().join("dist");
+    fs::create_dir_all(&dist).unwrap();
+    fs::write(dist.join("index.html"), "<html>app</html>").unwrap();
+    fs::write(env._root.path().join("secret.txt"), "top-secret").unwrap();
+    fs::write(
+        env.state
+            .config
+            .screenshots_dir
+            .parent()
+            .unwrap()
+            .join("escape.png"),
+        b"nope",
+    )
+    .unwrap();
+    let mut config = (*env.state.config).clone();
+    config.frontend_dist = Some(dist);
+    env.state.config = Arc::new(config);
+    env.app = build_router(env.state.clone());
+
+    // SPA handler must not traverse outside frontend_dist and must 404 missing dotted assets.
+    let (status, _, body) = send(
+        &env.app,
+        Request::builder()
+            .uri("/..%2Fsecret.txt")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(!body.windows(10).any(|w| w == b"top-secret"));
+
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .uri("/missing-chunk.js")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Screenshot serving rejects traversal and invalid filenames.
+    for bad in ["..%2Fescape.png", "not-a-png.txt", ".hidden.png"] {
+        let (status, _, _) = send(
+            &env.app,
+            Request::builder()
+                .uri(format!("/api/screenshots/{bad}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "bad screenshot {bad}");
+    }
+
+    // Document file serving rejects missing flag and traversal paths stored in DB.
+    let traversal_id = env
+        .state
+        .db
+        .insert_document("hash-trav", "../secret.txt", 10, 1, 1)
+        .unwrap();
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/{traversal_id}/file"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let missing_id = env
+        .state
+        .db
+        .insert_document("hash-miss", "gone.pdf", 10, 1, 1)
+        .unwrap();
+    env.state.db.set_document_missing(missing_id, 50).unwrap();
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/{missing_id}/file"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn rescan_triggers_reconcile_and_events_stream_delivers_live_sse() {
+    let env = setup().await;
+    let pdf_path = env.state.config.books_dir.join("live/book.pdf");
+    common::write_test_pdf(&pdf_path, &["Live stream page one"]);
+
+    // Connect to /api/events/stream before triggering rescan.
+    let resp = env
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/events/stream")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(
+        resp.headers()
+            .get(header::CONTENT_TYPE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("text/event-stream")
+    );
+    let mut body = resp.into_body();
+
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/rescan")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+
+    let mut collected = String::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, body.frame()).await {
+            Ok(Some(Ok(frame))) => {
+                if let Some(data) = frame.data_ref() {
+                    collected.push_str(&String::from_utf8_lossy(data));
+                    if collected.contains("event: doc")
+                        && collected.contains("event: activity")
+                        && collected.contains("\"active\":false")
+                    {
+                        break;
+                    }
+                }
+            }
+            _ => break,
+        }
+    }
+    assert!(
+        collected.contains("event: indexing"),
+        "expected indexing SSE event: {collected}"
+    );
+    assert!(
+        collected.contains("event: doc"),
+        "expected doc SSE event: {collected}"
+    );
+    assert!(
+        collected.contains("event: activity"),
+        "expected activity SSE event: {collected}"
+    );
+    assert_eq!(env.state.db.counts().unwrap().0, 1);
+}
+
+#[tokio::test]
+async fn thumbnail_worker_renders_cover_broadcasts_sse_and_recovers_on_retry() {
+    let env = setup().await;
+    let mut rx = env.state.tx.subscribe();
+
+    // Missing thumbnail returns 404 before enqueue.
+    let broken_path = env.state.config.books_dir.join("broken.pdf");
+    fs::write(&broken_path, b"not a valid pdf").unwrap();
+    let broken_id = env
+        .state
+        .db
+        .insert_document("hash-thumb-broken", "broken.pdf", 15, 1, 1)
+        .unwrap();
+    let (status, _, _) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/{broken_id}/thumb"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Enqueue broken file: worker marks failure and does not serve a PNG.
+    env.state
+        .thumbs
+        .enqueue_if_needed(broken_id, "hash-thumb-broken", broken_path.clone(), false);
+    for _ in 0..80 {
+        if !env.state.thumbs.is_queued("hash-thumb-broken") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert!(!env.state.thumbs.exists("hash-thumb-broken"));
+
+    // Replace with a real PDF: retry=false stays skipped; retry=true renders and broadcasts SSE.
+    common::write_test_pdf(&broken_path, &["Cover page one", "Page two"]);
+    env.state
+        .thumbs
+        .enqueue_if_needed(broken_id, "hash-thumb-broken", broken_path.clone(), false);
+    assert!(!env.state.thumbs.is_queued("hash-thumb-broken"));
+
+    env.state
+        .thumbs
+        .enqueue_if_needed(broken_id, "hash-thumb-broken", broken_path, true);
+    let mut saw_thumb_event = false;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline {
+        if env.state.thumbs.exists("hash-thumb-broken") && saw_thumb_event {
+            break;
+        }
+        if let Ok(Ok(msg)) =
+            tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv()).await
+            && msg.event == "thumb"
+            && msg.data.contains(&broken_id.to_string())
+        {
+            saw_thumb_event = true;
+        }
+    }
+    assert!(env.state.thumbs.exists("hash-thumb-broken"));
+    assert!(saw_thumb_event);
+
+    let (status, headers, body) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/api/docs/{broken_id}/thumb"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers.get(header::CONTENT_TYPE).unwrap(), "image/png");
+    assert!(body.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    // Metadata extraction via pdfinfo updated page count.
+    assert_eq!(
+        env.state.db.document(broken_id).unwrap().unwrap().pages,
+        Some(2)
+    );
 }

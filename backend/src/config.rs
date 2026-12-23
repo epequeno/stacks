@@ -118,4 +118,33 @@ mod tests {
             PathBuf::from("/tmp/captures")
         );
     }
+
+    #[test]
+    fn expand_home_resolves_tilde_and_leaves_other_paths_intact() {
+        let home = PathBuf::from(env::var("HOME").unwrap_or_else(|_| "/".into()));
+        assert_eq!(expand_home("~"), home);
+        assert_eq!(expand_home("~/Books"), home.join("Books"));
+        assert_eq!(expand_home("/tmp/books"), PathBuf::from("/tmp/books"));
+        assert_eq!(
+            expand_home("relative/books"),
+            PathBuf::from("relative/books")
+        );
+        assert_eq!(expand_home("~other/books"), PathBuf::from("~other/books"));
+    }
+
+    #[test]
+    fn db_and_thumbs_paths_derive_from_data_and_cache_dirs() {
+        let config = Config {
+            books_dir: PathBuf::from("/tmp/books"),
+            port: 7766,
+            data_dir: PathBuf::from("/tmp/data"),
+            cache_dir: PathBuf::from("/tmp/cache"),
+            screenshots_dir: PathBuf::from("/tmp/data/screenshots"),
+            frontend_dist: None,
+            openrouter_api_key: None,
+            openrouter_base_url: "https://openrouter.ai/api/v1".into(),
+        };
+        assert_eq!(config.db_path(), PathBuf::from("/tmp/data/library.db"));
+        assert_eq!(config.thumbs_dir(), PathBuf::from("/tmp/cache/thumbs"));
+    }
 }

@@ -208,7 +208,7 @@ export function inferChapters(
     return {
       id: entry.id,
       title: entry.title,
-      depth: chosen!,
+      depth: chosen,
       first_page: first,
       last_page: last,
       filename,
@@ -280,9 +280,10 @@ export function chooseChapterTarget(
   const selectedMarkPage = context.selectedMarkPage ?? null;
   const page = selectedMarkPage ?? context.visiblePage;
   const key = handoffContextKey(context.visiblePage, selectedMarkPage);
-  if (context.override && context.override.contextKey === key) {
+  const override = context.override;
+  if (override && override.contextKey === key) {
     const overrideChapter = chapters.find(
-      (chapter) => chapter.filename === context.override!.filename,
+      (chapter) => chapter.filename === override.filename,
     );
     if (overrideChapter) {
       return { chapter: overrideChapter, page, source: "override", manual: false };

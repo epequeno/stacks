@@ -175,3 +175,35 @@ async fn invalid_pdf_is_recorded_as_failed_without_staying_pending() {
     assert_eq!(stats.indexed, 1);
     assert_eq!(stats.failed, 0);
 }
+
+#[test]
+fn text_index_writes_are_guarded_by_current_hash_and_missing_state() {
+    let db = Db::open_memory().unwrap();
+    let id = db
+        .insert_document("hash-v1", "book.pdf", 100, 1, 1)
+        .unwrap();
+    let pages = vec![book_reader::text_index::ExtractedPage {
+        page: 1,
+        text: "Lagrange multipliers and duality".into(),
+    }];
+
+    // Stale hash is ignored and writes nothing to FTS.
+    assert!(!db.replace_text_index(id, "hash-stale", &pages, 10).unwrap());
+    assert!(db.text_index_state(id).unwrap().is_none());
+    assert!(db.search_text_pages("Lagrange", 5, 20).unwrap().is_empty());
+
+    // Missing document rejects writes even with matching hash.
+    db.set_document_missing(id, 15).unwrap();
+    assert!(!db.replace_text_index(id, "hash-v1", &pages, 20).unwrap());
+    assert!(db.text_index_state(id).unwrap().is_none());
+
+    // Once restored, matching hash succeeds and stale failure markers are ignored.
+    db.update_document_path(id, "book.pdf", 100, 2, 25).unwrap();
+    assert!(db.replace_text_index(id, "hash-v1", &pages, 30).unwrap());
+    assert_eq!(db.search_text_pages("Lagrange", 5, 20).unwrap().len(), 1);
+    assert!(
+        !db.mark_text_index_failed(id, "hash-stale", "err", 35)
+            .unwrap()
+    );
+    assert_eq!(db.text_index_state(id).unwrap().unwrap().status, "indexed");
+}

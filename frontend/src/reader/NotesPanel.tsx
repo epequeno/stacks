@@ -214,7 +214,7 @@ export function NotesPanel({
   };
 
   const recolor = async (color: string) => {
-    if (!selected || selected.kind !== "highlight" || selected.color === color) {
+    if (selected?.kind !== "highlight" || selected.color === color) {
       return;
     }
     setEditorStatus("saving");
@@ -227,7 +227,7 @@ export function NotesPanel({
   };
 
   const buildSelectedMarkdown = (): string | null => {
-    if (!selected || selected.kind !== "highlight") return null;
+    if (selected?.kind !== "highlight") return null;
     const citation = annotationCitation(selected);
     if (!citation) return null;
     return buildCitationMarkdown({

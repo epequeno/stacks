@@ -10,12 +10,16 @@
     "dev": "vite",
     "prebuild": "npm run copy-assets",
     "build": "tsc --noEmit && vite build",
+    "lint": "biome lint .",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
     "test": "vitest run",
+    "test:e2e": "node e2e/smoke.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
     "katex": "^0.19.1",
-    "pdfjs-dist": "^5.4.296",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-markdown": "^10.1.0",
@@ -24,11 +28,13 @@
     "remark-math": "^6.0.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.0.0",
+    "playwright-core": "^1.66.1",
     "typescript": "^5.9.0",
     "vite": "^7.1.0",
-    "vitest": "^3.2.0"
+    "vitest": "^5.1.2"
   }
 }

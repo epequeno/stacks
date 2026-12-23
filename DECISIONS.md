@@ -2,6 +2,34 @@
 
 Deviations and choices not locked by `PLAN.md`. Append newest entries at the top.
 
+## Code quality and dependency auditing (2026-12-23)
+
+- **Frontend linting and TS strictness.** Added `@biomejs/biome` (`frontend/biome.json`, `npm run lint`
+  wired into `just check-frontend` and CI) and enabled `noUnusedLocals` and `noUnusedParameters` in
+  `frontend/tsconfig.json`, removing unused symbols and non-null assertions flagged during rollout.
+- **Rust lints and dependency auditing.** Added `[lints.rust]` (`unsafe_code = "forbid"`) and targeted
+  `[lints.clippy]` rules to `backend/Cargo.toml` and `desktop/Cargo.toml`, added root `deny.toml`
+  for `cargo-deny` (RustSec advisories, license allowlist, bans, sources), added `just audit`,
+  upgraded `rusqlite` to `0.44` (resolving `RUSTSEC-2026-0459`), `pdfjs-dist` to `6.5.438`
+  (resolving `GHSA-hq66-cqwq-w95j`), and `vitest` to `5.1.2` (resolving `@vitest/mocker` /
+  `tinypool` advisories), and added `.github/dependabot.yml` plus a weekly scheduled `audit` job in
+  `.github/workflows/ci.yml`.
+
+## Public-release test coverage and CI (2026-12-23)
+
+- **CI workflow.** Added `.github/workflows/ci.yml` running backend (`cargo fmt`, `clippy -D warnings`,
+  `cargo test` with `poppler-utils`), frontend (`npm ci`, `tsc --noEmit`, `vitest`, `vite build`),
+  desktop (`shellcheck`, `bash -n`, `cargo fmt`, `clippy`, `cargo test`, isolated script tests),
+  and browser E2E smoke on push/PR.
+- **Expanded backend, frontend, script, and E2E coverage.** Added HTTP path-traversal/boundary tests,
+  untested route tests (`/library`, `/dirs`, `/docs/{id}/events`, `/events/stream`, `/rescan`,
+  `/docs/{id}/thumb`), `ThumbManager` worker/retry tests, schema v3/v4/v5 → v6 migration tests,
+  `text_index` stale-hash/missing-state guard tests, `watch` event-filter tests, `config` helper
+  tests, frontend `router`/`streamChat`/`api` unit tests, isolated `desktop/tests/scripts.sh`, and
+  a headless Chromium E2E smoke suite (`just e2e-test` using `playwright-core` against an isolated
+  temp fixture daemon and mock OpenRouter server). Added `just check` and switched `frontend-install`
+  to only run `npm ci` when `node_modules` is absent.
+
 ## MIT license, public README and MathMate comparison (2026-12-23)
 
 - **License.** Project is MIT-licensed (`LICENSE`, Cargo/package metadata). Bundled fonts keep

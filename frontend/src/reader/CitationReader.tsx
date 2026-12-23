@@ -45,7 +45,8 @@ export function CitationReader({
       return;
     }
     const parsed = parseCitationSearch(search);
-    if (parsed.error || parsed.page == null) {
+    const citedPage = parsed.page;
+    if (parsed.error || citedPage == null) {
       setState({
         status: "problem",
         title: "Invalid citation link",
@@ -66,7 +67,7 @@ export function CitationReader({
           });
           return;
         }
-        const pageError = validateCitationPage(parsed.page!, doc.pages);
+        const pageError = validateCitationPage(citedPage, doc.pages);
         if (pageError) {
           setState({
             status: "problem",
@@ -79,7 +80,7 @@ export function CitationReader({
         setState({
           status: "ready",
           doc,
-          citation: { page: parsed.page!, point: parsed.point },
+          citation: { page: citedPage, point: parsed.point },
         });
       } catch (error) {
         if (cancelled) return;

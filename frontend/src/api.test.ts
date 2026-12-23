@@ -144,4 +144,58 @@ describe("api.rescan", () => {
 
     await expect(api.rescan()).rejects.toThrow("library is busy");
   });
+
+  it("falls back to HTTP status text on non-JSON error responses", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response("upstream unavailable", {
+          status: 502,
+          statusText: "Bad Gateway",
+        }),
+      ),
+    );
+
+    await expect(api.health()).rejects.toThrow("502 Bad Gateway");
+  });
+
+  it("sends shelf, reading-state keepalive, screenshot, and AI delete requests", async () => {
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await api.setShelf(5, true);
+    expect(fetchMock.mock.calls[0]).toEqual(["/api/docs/5/shelf", { method: "PUT" }]);
+
+    await api.setShelf(5, false);
+    expect(fetchMock.mock.calls[1]).toEqual(["/api/docs/5/shelf", { method: "DELETE" }]);
+
+    await api.putState(5, { page: 12, offset: 0.25, zoom: 1.5 });
+    expect(String(fetchMock.mock.calls[2][0])).toBe("/api/docs/5/state");
+    expect(fetchMock.mock.calls[2][1]?.method).toBe("PUT");
+    expect(fetchMock.mock.calls[2][1]?.keepalive).toBe(true);
+
+    await api.saveScreenshot({
+      doc_id: 5,
+      page: 2,
+      media_type: "image/png",
+      data_base64: "AAAA",
+    });
+    expect(String(fetchMock.mock.calls[3][0])).toBe("/api/screenshots");
+    expect(fetchMock.mock.calls[3][1]?.method).toBe("POST");
+
+    await api.screenshots();
+    expect(String(fetchMock.mock.calls[4][0])).toBe("/api/screenshots");
+
+    await api.aiDeleteConversation("conv/with space");
+    expect(fetchMock.mock.calls[5]).toEqual([
+      "/api/ai/conversations/conv%2Fwith%20space",
+      { method: "DELETE" },
+    ]);
+  });
 });

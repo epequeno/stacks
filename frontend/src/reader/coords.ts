@@ -2,8 +2,7 @@ import type { Quad } from "../types";
 
 export interface PdfViewportLike {
   convertToPdfPoint(x: number, y: number): number[];
-  convertToViewportRectangle(rect: number[]): number[];
-  convertToViewportPoint?(x: number, y: number): number[];
+  convertToViewportPoint(x: number, y: number): number[];
 }
 
 export interface RectBox {
@@ -81,14 +80,15 @@ export function quadToCssRect(
   quad: Quad,
   viewport: PdfViewportLike,
 ): { left: number; top: number; width: number; height: number } {
-  const r = viewport.convertToViewportRectangle([quad[0], quad[1], quad[2], quad[3]]);
-  const left = Math.min(r[0], r[2]);
-  const top = Math.min(r[1], r[3]);
+  const p1 = viewport.convertToViewportPoint(quad[0], quad[1]);
+  const p2 = viewport.convertToViewportPoint(quad[2], quad[3]);
+  const left = Math.min(p1[0], p2[0]);
+  const top = Math.min(p1[1], p2[1]);
   return {
     left,
     top,
-    width: Math.abs(r[2] - r[0]),
-    height: Math.abs(r[3] - r[1]),
+    width: Math.abs(p2[0] - p1[0]),
+    height: Math.abs(p2[1] - p1[1]),
   };
 }
 

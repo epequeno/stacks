@@ -54,12 +54,6 @@ function makeViewport(
   };
   return {
     convertToPdfPoint: (x, y) => toPdf(x, y),
-    convertToViewportRectangle: (rect) => {
-      const [x1, y1, x2, y2] = rect;
-      const p1 = toViewport(x1, y1);
-      const p2 = toViewport(x2, y2);
-      return [p1[0], p1[1], p2[0], p2[1]];
-    },
     convertToViewportPoint: (x, y) => toViewport(x, y),
   };
 }
