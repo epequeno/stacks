@@ -106,6 +106,12 @@ export default function App() {
     }
   }, [rescanState]);
 
+  useEffect(() => {
+    if (route.name === "reader" || route.name === "citation") {
+      window.scrollTo(0, 0);
+    }
+  }, [route.name]);
+
   if (route.name === "ask") {
     return (
       <Ask

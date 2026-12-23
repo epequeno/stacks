@@ -179,9 +179,28 @@ button {
   flex-direction: column;
 }
 
+/* Lock the document viewport on reader routes so auxiliary DOM nodes (e.g.
+   PDF.js measuring elements) or carried-over catalog scroll can never push the
+   reader toolbar off the top edge of the window. */
+html:has(.app-reader),
+body:has(.app-reader) {
+  overflow: hidden;
+}
+
 .app-reader {
+  position: fixed;
+  inset: 0;
   height: 100%;
   overflow: hidden;
+}
+
+.hiddenCanvasElement {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  display: none;
 }
 
 .app-catalog {
@@ -1500,6 +1519,7 @@ h1 {
 
 .reader-toolbar {
   position: relative;
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   align-items: center;

@@ -255,6 +255,24 @@ async function run() {
     const textSpans = await page.locator(".pdf-page .textLayer span").count();
     assert(textSpans > 0, "expected PDF.js textLayer spans to render");
 
+    // Confirm the reader toolbar stays pinned at top=0 and the outer document cannot scroll.
+    const readerPin = await page.evaluate(() => {
+      window.scrollTo(0, 200);
+      const toolbar = document.querySelector(".reader-toolbar");
+      return {
+        scrollY: window.scrollY,
+        docScrollH: document.documentElement.scrollHeight,
+        docClientH: document.documentElement.clientHeight,
+        toolbarTop: toolbar ? toolbar.getBoundingClientRect().top : -1,
+      };
+    });
+    assert(
+      readerPin.scrollY === 0 &&
+        readerPin.docScrollH <= readerPin.docClientH &&
+        Math.abs(readerPin.toolbarTop) < 0.5,
+      `reader toolbar drifted from top of viewport: ${JSON.stringify(readerPin)}`,
+    );
+
     // 3. Create a note in the Notes panel and confirm persistence across reload.
     await page.getByRole("button", { name: "Notes", exact: true }).click();
     const noteBox = page.locator(".note-form textarea");
