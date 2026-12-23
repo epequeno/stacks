@@ -237,7 +237,8 @@ export function Ask({
   const [streaming, setStreaming] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const [chatMenuId, setChatMenuId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -303,7 +304,8 @@ export function Ask({
     activeIdRef.current = wanted;
     setActiveId(wanted);
     setMenuOpen(false);
-    setDeleteConfirm(false);
+    setChatMenuId(null);
+    setDeleteTarget(null);
     setDeleteError(null);
     setPageError(null);
     if (!wanted) {
@@ -367,16 +369,34 @@ export function Ask({
   }, [modelMenuOpen]);
 
   useEffect(() => {
-    if (!deleteConfirm) return;
+    if (!deleteTarget) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape" && !deleteBusy) setDeleteConfirm(false);
+      if (event.key === "Escape" && !deleteBusy) setDeleteTarget(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [deleteConfirm, deleteBusy]);
+  }, [deleteTarget, deleteBusy]);
+
+  useEffect(() => {
+    if (!chatMenuId) return;
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as Element | null;
+      if (!target?.closest?.(".ask-chat-menu-wrap")) setChatMenuId(null);
+    };
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") setChatMenuId(null);
+    };
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [chatMenuId]);
 
   const closeOverlays = () => {
     setMenuOpen(false);
+    setChatMenuId(null);
     setModelMenuOpen(false);
   };
 
@@ -392,13 +412,14 @@ export function Ask({
     setComposerError(null);
     setPageError(null);
     closeOverlays();
-    setDeleteConfirm(false);
+    setDeleteTarget(null);
     navigate("/ask");
     window.setTimeout(() => composerRef.current?.focus(), 0);
   };
 
   const openConversation = (id: string, closeNav?: () => void) => {
     closeNav?.();
+    setChatMenuId(null);
     if (id === activeIdRef.current) return;
     abortRef.current?.abort();
     closeOverlays();
@@ -705,18 +726,29 @@ export function Ask({
     }
   };
 
+  const requestDelete = (id: string, title: string) => {
+    setMenuOpen(false);
+    setChatMenuId(null);
+    setDeleteError(null);
+    setDeleteTarget({ id, title });
+  };
+
   const confirmDelete = async () => {
-    if (!activeIdRef.current || deleteBusy) return;
+    if (!deleteTarget || deleteBusy) return;
+    const targetId = deleteTarget.id;
     setDeleteBusy(true);
     setDeleteError(null);
     try {
-      await api.aiDeleteConversation(activeIdRef.current);
-      setDeleteConfirm(false);
-      activeIdRef.current = null;
-      setActiveId(null);
-      setConversation(null);
+      await api.aiDeleteConversation(targetId);
+      setDeleteTarget(null);
+      if (targetId === activeIdRef.current) {
+        abortRef.current?.abort();
+        activeIdRef.current = null;
+        setActiveId(null);
+        setConversation(null);
+        navigate("/ask");
+      }
       setDeleteBusy(false);
-      navigate("/ask");
       void refreshConversations();
     } catch (error) {
       setDeleteBusy(false);
@@ -942,16 +974,44 @@ export function Ask({
   ) => (
     <div className="ask-chat-group">
       {items.map((item) => (
-        <button
+        <div
           key={item.id}
-          type="button"
-          className={`ask-chat-item${activeId === item.id ? " is-active" : ""}`}
-          title={item.title}
-          onClick={() => openConversation(item.id, closeNav)}
+          className={`ask-chat-row${activeId === item.id ? " is-active" : ""}`}
         >
-          <span className="ask-chat-item-title">{item.title}</span>
-          {activeId === item.id && <Icon name="dots" size={16} />}
-        </button>
+          <button
+            type="button"
+            className={`ask-chat-item${activeId === item.id ? " is-active" : ""}`}
+            title={item.title}
+            onClick={() => openConversation(item.id, closeNav)}
+          >
+            <span className="ask-chat-item-title">{item.title}</span>
+          </button>
+          <div className="ask-chat-menu-wrap">
+            <button
+              type="button"
+              className="ask-chat-more"
+              aria-label={`Chat actions for ${item.title}`}
+              aria-haspopup="menu"
+              aria-expanded={chatMenuId === item.id}
+              onClick={() =>
+                setChatMenuId((current) => (current === item.id ? null : item.id))
+              }
+            >
+              <Icon name="dots" size={16} />
+            </button>
+            {chatMenuId === item.id && (
+              <div className="ask-header-menu ask-chat-menu" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => requestDelete(item.id, item.title)}
+                >
+                  Delete chat
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
       ))}
     </div>
   );
@@ -1007,9 +1067,7 @@ export function Ask({
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  setMenuOpen(false);
-                  setDeleteError(null);
-                  setDeleteConfirm(true);
+                  if (conversation) requestDelete(conversation.id, conversation.title);
                 }}
               >
                 Delete chat
@@ -1262,13 +1320,13 @@ export function Ask({
               )}
             </>
           )}
-          {deleteConfirm && conversation && (
+          {deleteTarget && (
             <div
               className="ask-modal-backdrop"
               role="presentation"
               onClick={(event) => {
                 if (event.target === event.currentTarget && !deleteBusy) {
-                  setDeleteConfirm(false);
+                  setDeleteTarget(null);
                 }
               }}
             >
@@ -1278,7 +1336,7 @@ export function Ask({
                 aria-modal="true"
                 aria-labelledby="ask-delete-title"
               >
-                <h2 id="ask-delete-title">Delete “{conversation.title}”?</h2>
+                <h2 id="ask-delete-title">Delete “{deleteTarget.title}”?</h2>
                 <p>This permanently deletes the chat and its screenshot. Your PDFs and notes won’t change.</p>
                 {deleteError && (
                   <p className="ask-composer-error" role="alert">
@@ -1289,7 +1347,7 @@ export function Ask({
                   <button
                     type="button"
                     className="ask-secondary-button"
-                    onClick={() => setDeleteConfirm(false)}
+                    onClick={() => setDeleteTarget(null)}
                     disabled={deleteBusy}
                   >
                     Cancel

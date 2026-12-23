@@ -28,6 +28,7 @@ fn main() {
                 .title("Stacks")
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(760.0, 520.0)
+                .maximized(true)
                 .build()?;
             Ok(())
         })

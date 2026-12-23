@@ -37,7 +37,7 @@ Defaults:
 | Books folder | `~/Books` | `BOOK_READER_BOOKS_DIR` |
 | Data folder / SQLite database | `~/.local/share/book-reader/library.db` | `BOOK_READER_DATA_DIR` |
 | Cache folder / thumbnails | `~/.cache/book-reader/thumbs` | `BOOK_READER_CACHE_DIR` |
-| Screenshots folder | `./screenshots` (repo root under `just`/desktop launch) | `BOOK_READER_SCREENSHOTS_DIR` |
+| Screenshots folder | `~/.local/share/book-reader/screenshots` | `BOOK_READER_SCREENSHOTS_DIR` |
 | Loopback port | `7766` | `BOOK_READER_PORT` |
 | Built SPA directory | `frontend/dist` | `BOOK_READER_FRONTEND_DIST` |
 
@@ -88,7 +88,7 @@ just desktop-run
 By default the window opens `http://127.0.0.1:7766/`. Override it with
 `BOOK_READER_URL=http://127.0.0.1:7795/read/1 just desktop-run` (full route allowed) or set
 `BOOK_READER_PORT=7795`. The shell binary is `desktop/target/release/stacks-desktop`; its window is
-titled Stacks and starts at 1440×900 with a 760×520 minimum. Running the binary directly without a
+titled Stacks, opens maximized (1440×900 restored size if unmaximized), with a 760×520 minimum. Running the binary directly without a
 reachable backend exits with a clear connection error instead of opening WebKit. The daemon log
 when started by `desktop-run` is written to `${TMPDIR:-/tmp}/stacks-backend-<port>.log`.
 
@@ -145,6 +145,18 @@ OpenRouter key:
 BOOK_READER_OPENROUTER_API_KEY=... just backend-run
 # then open http://127.0.0.1:7766/ask
 ```
+
+For the desktop launcher (including the installed sidebar icon), put the key in
+`~/.config/stacks/env` (or `$XDG_CONFIG_HOME/stacks/env`, or the file named by `STACKS_ENV_FILE`):
+
+```sh
+install -d -m 700 ~/.config/stacks
+printf 'BOOK_READER_OPENROUTER_API_KEY=%s\n' 'sk-or-...' > ~/.config/stacks/env
+chmod 600 ~/.config/stacks/env
+```
+
+`desktop/run.sh` sources that file before starting the daemon, so closing and reopening the app
+applies changes. It also works for repo runs (`just desktop-run`).
 
 The key is read only by the Rust daemon and is never returned to the browser or written to
 conversation files. `BOOK_READER_OPENROUTER_BASE_URL` overrides the default
@@ -248,9 +260,8 @@ by the loopback daemon.
 - Reader screenshots crop the rendered PDF.js page canvases only, not annotation/highlight DOM
   overlays, and need the target pages rendered in the viewport. Crossing a page break includes the
   white page gap; output is capped at 2400 px on the longest side and PNG uploads at 10 MB. The
-  default `./screenshots` folder is relative to the daemon working directory (`just` and the
-  desktop launcher set it to the repository root `screenshots/`); set `BOOK_READER_SCREENSHOTS_DIR`
-  to choose another local folder. The folder is git-ignored.
+  default screenshots folder is `~/.local/share/book-reader/screenshots` (under the data folder);
+  set `BOOK_READER_SCREENSHOTS_DIR` to choose another local folder.
 - Obsidian support is limited to folder-link metadata, chapter mapping and `obsidian://` open/new
   URI handoff plus Markdown copy. Stacks cannot confirm whether Obsidian opened or created a file,
   cannot read or sync long-form notes, and does not overwrite or append files. If no URI handler is

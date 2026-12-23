@@ -1,8 +1,8 @@
 # AGENTS.md
 
-Local single-user book reader over `~/Books`. Read `PLAN.md` in full before coding; it is the
-implementation brief. Locked decisions in `PLAN.md` §2 are not negotiable. Record deviations and new choices
-in `DECISIONS.md` as you make them.
+Local single-user book reader over a configurable books folder (default `~/Books`). Read
+`PLAN.md` in full before coding; it is the implementation brief. Locked decisions in `PLAN.md` §2 are not
+negotiable. Record deviations and new choices in `DECISIONS.md` as you make them.
 
 ## Ground rules
 
@@ -18,9 +18,8 @@ in `DECISIONS.md` as you make them.
 - **`just` for project automation.** Not Makefiles. Keep recipes in the root `justfile` and use them for build,
   test, lint, run, and dev workflows. Add a recipe when a command is needed repeatedly, and document it via
   `just --list`.
-- **`git` for version control.** Use `git` (`init`, `status`, `diff`, `add`, `commit`, `log`, …) rather than
-  `git` for normal VCS work. Pass `--json` when parsing output. Commit per milestone with a short message. Fall
-  back to `git` only for operations `git` doesn't support, then return to `git`.
+- **Version control.** Use `git` (or `git` if installed) for normal VCS work and commit per milestone with a
+  short message.
 - **Observed verification.** Run the backend and curl endpoints; drive the UI in Chromium; report measured
   numbers (PDF count, scan wall time, DB size, thumbnail throughput). For native-shell changes, also exercise
   the Tauri window under WebKitGTK and verify PDF.js canvas/worker rendering (`just desktop-smoke` with a
@@ -44,7 +43,7 @@ in `DECISIONS.md` as you make them.
   page-deep-linkable, source excerpts optional/backward compatible in JSONL, and prompt text treated
   as quoted data. No OCR or embedding retrieval yet. Reader toolbar Screenshot mode crops rendered
   PDF.js canvases into a PNG saved by `POST /api/screenshots` under the configured local screenshots
-  folder (default `./screenshots`); saved captures attach to reader Ask AI as `AiImageInput` images
+  folder (default `$BOOK_READER_DATA_DIR/screenshots`); saved captures attach to reader Ask AI as `AiImageInput` images
   and are shown as pending attachments with their saved path. `GET /api/screenshots` lists valid
   PNG files in that folder newest first for the sidebar **Screenshots** page (`/screenshots`), which
   shows thumbnails and links to the full PNG. Default curated model is

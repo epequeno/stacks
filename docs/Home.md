@@ -4,11 +4,11 @@ Open this repository’s `docs/` folder with **Open folder as vault** in Obsidia
 
 ## Design and delivery
 
-- [Catalog and reader](Catalog-and-reader.md) — design B, B1–B5: find a book, read it, and annotate it locally.
-- [Chapter notes](Chapter-notes.md) — design B9–B11: link one Obsidian folder per book and choose the right chapter file.
-- [Citations](Citations.md) — design B8: open a passage without losing your place.
+- [Catalog and reader](Catalog-and-reader.md) — Design B, B1–B5: find a book, read it, and annotate it locally.
+- [Chapter notes](Chapter-notes.md) — Design B9–B11: link one Obsidian folder per book and choose the right chapter file.
+- [Citations](Citations.md) — Design B8: open a passage without losing your place.
 - [Release checks](Release-checks.md) — fixtures, upgrade checks and end-to-end walkthroughs.
-- 
+
 ## Source of truth
 
 These files live **outside** the vault at the repository root. Open them in the repository if Obsidian restricts navigation above the vault root.
@@ -16,7 +16,7 @@ These files live **outside** the vault at the repository root. Open them in the 
 - [README.md](../README.md) - run instructions, common `just` recipes and known limitations.
 - [PLAN.md](../PLAN.md) - original M1-M4 brief, locked architecture, API and safety constraints.
 - [DECISIONS.md](../DECISIONS.md) - rationale, measured baseline and proposed changes.
-- [AGENTS.md](../AGENTS.md) - test-first workflow, `just` recipes, `git` and verification rules.
+- [AGENTS.md](../AGENTS.md) - test-first workflow, `just` recipes and verification rules.
 
 ## What belongs here
 

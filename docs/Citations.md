@@ -6,7 +6,7 @@
 
 **User story:** I’m reading page 219. An Obsidian note refers to a highlight on page 142. I can check the source, scroll around it and close the tab without changing the page or zoom I’ll get next time.
 
-Implement the receiving route before exposing **Copy as Markdown**. design B8 describes the return visit; B10 describes the outgoing quote and optional local note.
+Implement the receiving route before exposing **Copy as Markdown**. Design B8 describes the return visit; B10 describes the outgoing quote and optional local note.
 
 ### 1. Resolve the edition and location
 

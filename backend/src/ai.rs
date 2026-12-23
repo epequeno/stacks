@@ -1717,7 +1717,13 @@ mod tests {
         )
         .unwrap();
         let cookbook = db
-            .insert_document("hash-cookbook", "electronics/example-cookbook.pdf", 100, 1, 1)
+            .insert_document(
+                "hash-cookbook",
+                "electronics/example-cookbook.pdf",
+                100,
+                1,
+                1,
+            )
             .unwrap();
         db.update_document_metadata(
             cookbook,
@@ -1773,7 +1779,13 @@ mod tests {
         )
         .unwrap();
         let unrelated = db
-            .insert_document("hash-cookbook", "electronics/example-cookbook.pdf", 100, 1, 1)
+            .insert_document(
+                "hash-cookbook",
+                "electronics/example-cookbook.pdf",
+                100,
+                1,
+                1,
+            )
             .unwrap();
         db.update_document_metadata(
             unrelated,

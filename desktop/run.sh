@@ -2,18 +2,23 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ENV_FILE="${STACKS_ENV_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/stacks/env}"
+if [[ -f "$ENV_FILE" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+  set +a
+fi
 if [[ -x "$SCRIPT_DIR/bin/stacks-desktop" && -x "$SCRIPT_DIR/bin/book-reader" ]]; then
   # Installed layout created by desktop/install.sh.
   DESKTOP_BIN="${STACKS_DESKTOP_BIN:-$SCRIPT_DIR/bin/stacks-desktop}"
   BACKEND_BIN="${STACKS_BACKEND_BIN:-$SCRIPT_DIR/bin/book-reader}"
   FRONTEND_DIST="${BOOK_READER_FRONTEND_DIST:-$SCRIPT_DIR/frontend/dist}"
-  SCREENSHOTS_DIR="${BOOK_READER_SCREENSHOTS_DIR:-$SCRIPT_DIR/screenshots}"
 else
   ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
   DESKTOP_BIN="${STACKS_DESKTOP_BIN:-$ROOT/desktop/target/release/stacks-desktop}"
   BACKEND_BIN="${STACKS_BACKEND_BIN:-$ROOT/backend/target/release/book-reader}"
   FRONTEND_DIST="${BOOK_READER_FRONTEND_DIST:-$ROOT/frontend/dist}"
-  SCREENSHOTS_DIR="${BOOK_READER_SCREENSHOTS_DIR:-$ROOT/screenshots}"
 fi
 
 BASE_URL="${BOOK_READER_URL:-http://127.0.0.1:${BOOK_READER_PORT:-7766}/}"
@@ -45,7 +50,6 @@ fi
 LOG_FILE="${TMPDIR:-/tmp}/stacks-backend-${DAEMON_PORT}.log"
 BOOK_READER_PORT="$DAEMON_PORT" \
   BOOK_READER_FRONTEND_DIST="$FRONTEND_DIST" \
-  BOOK_READER_SCREENSHOTS_DIR="$SCREENSHOTS_DIR" \
   "$BACKEND_BIN" >"$LOG_FILE" 2>&1 &
 BACKEND_PID=$!
 

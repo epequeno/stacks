@@ -2,6 +2,36 @@
 
 Deviations and choices not locked by `PLAN.md`. Append newest entries at the top.
 
+## Maximized desktop window and scrollable subject rail (2026-12-23)
+
+- **Window.** `stacks-desktop` builds the main window with `.maximized(true)` so the sidebar
+  launch fills the available work area; unmaximizing returns to the 1440×900 base size with the
+  existing 760×520 minimum.
+- **Subject rail.** `.rail-subjects` now takes `flex: 1; min-height: 0; overflow-y: auto`, so the
+  subject tree scrolls inside the rail above the pinned **Last indexed**/Rescan footer instead of
+  overflowing behind it and overlapping the timestamp. Ask conversations reuse the same scroll
+  region.
+
+## Desktop launcher env file (2026-12-23)
+
+- **Launcher environment.** `desktop/run.sh` sources `${STACKS_ENV_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/stacks/env}`
+  with `set -a` when present, before resolving URLs or spawning the daemon, so the GNOME
+  launcher path can supply `BOOK_READER_OPENROUTER_API_KEY` (and other `BOOK_READER_*` settings)
+  without editing the desktop entry. Secrets stay out of the repo, desktop file and logs. An
+  already-running daemon is still reused; close and reopen the app (or stop that daemon) to pick
+  up env changes.
+
+## Screenshots live under the user data folder (2026-12-23)
+
+- **Screenshots default.** `Config` now defaults `screenshots_dir` to `<data_dir>/screenshots`
+  (`~/.local/share/book-reader/screenshots`) instead of `./screenshots` relative to the daemon
+  working directory. `just backend-run`/`run` and `desktop/run.sh` no longer override or pass
+  `BOOK_READER_SCREENSHOTS_DIR`, so repo/dev/installed launches share one folder outside the
+  install prefix; the installed launcher previously pointed at `~/.local/share/stacks/screenshots`,
+  which did not contain captures saved by repo-launched runs and would be deleted by
+  `uninstall-desktop`. Existing repo `screenshots/` PNGs were moved into the data folder.
+  `BOOK_READER_SCREENSHOTS_DIR` still overrides.
+
 ## Desktop user install and icon (2026-12-23)
 
 - **User install.** `just install-desktop` runs `desktop/install.sh`, which copies `book-reader`,
@@ -44,27 +74,27 @@ Deviations and choices not locked by `PLAN.md`. Append newest entries at the top
 
 ## Reader AI retrieval relevance (2026-12-22)
 
-- **Unrelated cookbook sources.** For the screenshot question `are you able to see this screenshot?`,
+- **Unrelated sources.** For the screenshot question `are you able to see this screenshot?`,
   `tokenize_query` kept `able`, and `score_text` used substring matching, so `able` matched the
-  chapter `Table of Contents` in cookbook outlines (weight 2 each). Because context collection also
-  padded results to the limit with zero-score entries, cookbooks such as unrelated cookbook
-  entered the reader context even though the focused calculus book was `[1]`.
+  chapter `Table of Contents` in unrelated outlines (weight 2 each). Because context collection also
+  padded results to the limit with zero-score entries, unrelated books entered the reader context
+  even though the focused book was `[1]`.
 - **Fix.** Expanded conversational/image filler stopwords (`are`, `you`, `able`, `see`,
   `screenshot`, `page`, `explain`, etc.), changed metadata, outline, passage-quality and excerpt
   matching from substring checks to whole-word matching with simple plural handling, and omitted
   zero-score catalog entries while always keeping the focused reader candidate first. The
   screenshot question now produces no search tokens and yields only the focused reading context.
   Added unit regressions for tokenizer filler, word-boundary/plural matching, focused screenshot
-  context excluding a cached `Table of Contents` cookbook, and library context omitting
+  context excluding a cached `Table of Contents` outline, and library context omitting
   zero-score documents.
 
 ## AI chat latency, diagnostics, and reader-panel dark theme (2026-12-22)
 
 - **Unanswered screenshot chat root cause.** `build_library_context` ran `pdftohtml` lazily for every
-  document whose outline cache was missing on every chat request. A local conversation JSONL
-  showed the user message at 13:02:22 and the assistant request starting at 13:03:13 (51 seconds
-  later); outline cache files were written at 13:03. The assistant reply was saved with status
-  `stopped` after the client disconnected. Non-focused documents now read only cached outlines;
+  document whose outline cache was missing on every chat request. A local conversation JSONL showed
+  the user message at 13:02:22 and the assistant request starting at 13:03:13 (51 seconds later),
+  with outline cache files written for the whole library at 13:03. The assistant reply was saved with
+  status `stopped` after the client disconnected. Non-focused documents now read only cached outlines;
   only the focused reader book extracts a single outline on demand, and the background text indexer
   caches outlines after successful page extraction. A regression test asserts context building never
   writes an outline cache for non-focused documents.
@@ -87,7 +117,7 @@ Deviations and choices not locked by `PLAN.md`. Append newest entries at the top
 ## Next iteration: Catalog and chapter notes
 
 The [phased implementation plan](docs/Implementation-plan.md) follows the original M1–M4 handoff.
-design option B is the target for the redesign. B9–B11 replace the single-note setup in B6–B7;
+Design option B is the target for the redesign. B9–B11 replace the single-note setup in B6–B7;
 B8 remains the citation return behavior. These are design targets, not shipped features.
 Open `docs/` as the project Obsidian vault. It is not the user's reading vault or an app default.
 
@@ -342,15 +372,16 @@ Open `docs/` as the project Obsidian vault. It is not the user's reading vault o
 - **Catalog P2 results, inspector and activity.** At 1280px and wider the 366px inspector is a sticky side panel beside results; below that it remains the dismissible overlay. Inspector actions live in `frontend/src/library/document.ts` (Open, Continue on page N, Missing; missing keeps history without a read link). Background refreshes reload the loaded window in 500-row chunks plus a sentinel and preserve the first visible anchor; load-more rejects stale query keys and dedupes IDs. SSE reconnect refreshes loaded pages and the open inspector; inspector requests share an AbortController. Activity merges by event ID, sends the backwards-compatible `(before_ms, before_id)` cursor, and can load older pages while filtered even when the current page has no matches. Empty-library and no-match headings are distinct.
 - **Catalog P1 shell.** Default presentation is list sorted by recently modified. `q`, `dir`, `filter`, `sort`, `view` (default list omitted) and `selected` are URL state in `frontend/src/library/query.ts`. Debounced search replaces history; deliberate changes push; view changes don't refetch or reset loaded rows; stale list responses are ignored. Nested subjects derive from `/api/dirs`; counts only come from authoritative health/directory data. The rail collapses below 901px. Fonts are bundled Source Sans 3 and Source Serif 4 woff2 files with OFL notices under `frontend/public/fonts/`. `api.rescan` now accepts empty 202 response bodies. The inspector remains a dismissible overlay until P2.
 - **Duplicates by hash.** The schema makes `documents.hash` UNIQUE, so identical bytes found at multiple paths
-  collapse to one document (the existing document path wins). On the configured books folder, startup scanned many
-  PDF files and indexed unique documents; others are byte-identical duplicates. To keep later
-  reconciles hash-free, a small support table `ignored_files(path, size, mtime_ms, hash)` remembers unchanged
-  duplicate paths (same bytes as an indexed document). If the canonical path disappears, the duplicate path
-  takes over the document identity with a `moved` event.
-- **Measured M1/M2 baseline (configured books folder, release build).** First scan: PDF files statted/hashed,
-  unique documents, 16.5s wall, DB 1.3 MB + 4 MB WAL. Second scan: 0 files hashed, 1.85s wall. Thumbnails:
-  covers / 101 MB in ~51s with 4 `pdftoppm` workers (~41/s average, ~99/s peak observed), 0 failures;
-  a >100 MB PDF's cover served 200 after queue completion.
+  collapse to one document (the existing document path wins). On a large local library, startup collapsed
+  byte-identical duplicates into one document each. To keep later reconciles hash-free, a small support table
+  `ignored_files(path, size, mtime_ms, hash)` remembers unchanged duplicate paths (same bytes as an indexed
+  document). If the canonical path disappears, the duplicate path takes over the document identity with a
+  `moved` event.
+- **Measured M1/M2 baseline (local library, release build).** First scan of a multi-thousand-file PDF tree
+  statted/hashed files and deduplicated unique documents in ~16.5s wall, DB 1.3 MB + 4 MB WAL. Second scan
+  hashed 0 files and completed in 1.85s wall. Thumbnails generated covers for all unique documents in ~51s
+  with 4 `pdftoppm` workers (~41/s average, ~99/s peak observed), 0 failures; a >100 MB PDF's cover served 200
+  after queue completion.
 - **Design direction (UI).** Material: ink on paper / catalogue card drawer. Warm tinted paper ground, charcoal
   ink, one burnt-sienna accent reserved for progress, primary actions, and active navigation. Display face is a
   serif stack (Charter/Palatino/Liberation Serif) used for titles and headings; UI controls use a humanist sans
@@ -370,7 +401,7 @@ Open `docs/` as the project Obsidian vault. It is not the user's reading vault o
 
 ## Setup
 
-- Repo initialized with `git init` (branch `main`); all VCS operations use `git`.
+- Repo initialized with `git init` (branch `main`).
 - Project automation lives in the root `justfile` (no Makefiles).
 - Rust backend dependencies: `axum`, `tokio`, `rusqlite` (bundled), `notify`, `blake3`, `serde`,
   `serde_json`, `tracing`, `tracing-subscriber`, `tower-http`, `tokio-stream`, `futures-util`, `tokio-util`.

@@ -33,14 +33,19 @@ packaging (Flatpak/deb/AppImage), multi-user/auth, backups.
 | App shell | None initially. Backend serves the SPA; UI is developed and verified in Chromium against the backend. A Tauri (or Electron) shell may wrap the same URL in a later phase. |
 | Scope | Single user, local only |
 
-## 3. Verified environment facts
+## 3. Environment assumptions
 
-Measured on this machine at planning time; re-verify, do not assume different values.
+Re-verify these assumptions for any new deployment; do not hard-code machine-specific values.
 
-- The books root is configurable (`BOOK_READER_BOOKS_DIR`, default `~/Books`) and contains nested PDF folders plus non-PDF files that must be ignored. Rely on PDF metadata when available and fall back to the filename stem.
-- Sync daemon installed; it writes and renames files inside the tree as sync arrives, including some reads of its own. No access to sync-service internals.
-- Poppler utilities and the Rust/Node toolchains are available on PATH.
-- Initialize the repository with `git init`.
+- The books root is configurable (`BOOK_READER_BOOKS_DIR`, default `~/Books`) and contains nested
+  PDF folders (`<subject>/<topic>/file.pdf`) plus non-PDF files that must be ignored. New files, renames and
+  moves can appear while the daemon is running.
+- Rely on PDF metadata (`/Info`, XMP) via PDF.js/poppler when available and fall back to the filename stem; do
+  not assume every file follows a strict naming pattern.
+- The watcher must coalesce filesystem events and ignore its own reads/scans. A sync client or other process may
+  write and rename files in the tree; Stacks never modifies the books root and never talks to sync APIs.
+- Poppler utilities (`pdfinfo`, `pdftotext`, `pdftoppm`, `pdfimages`) and the Rust/Node toolchains listed in the
+  README are available on `PATH`.
 
 ## 4. Architecture
 
@@ -276,7 +281,7 @@ backend against the configured books folder and by using the UI in Chromium. Rep
 
 **M1 — Backend skeleton, index, thumbnails**
 - `git init`; `.gitignore`; backend crate builds and runs; `GET /api/health` works.
-- Startup scan of the configured books folder completes and finds PDFs (report exact count, wall time, DB size).
+- Startup scan of the configured books folder completes and reports PDF/document count, wall time and DB size.
   Non-PDF files ignored; dotfiles/symlinks skipped.
 - Second scan hashes nothing, completes in ~seconds. Unit tests cover: new/unchanged/modified/move/missing
   classification, hash-driven rename resolution, reconcile event ordering (no `deleted` for a move).
@@ -313,10 +318,10 @@ backend against the configured books folder and by using the UI in Chromium. Rep
 
 - Read `PLAN.md` fully, then keep `DECISIONS.md` updated with anything this plan left open or that changed
   (library versions, component choices, deviations).
-- Only read/write inside `the repository`, `$BOOK_READER_DATA_DIR`, and `$BOOK_READER_CACHE_DIR`. The books
-  folder is input-only: never create, rename, or modify files there, even for tests — use a temp root via
+- Only read/write inside the repository, `$BOOK_READER_DATA_DIR`, and `$BOOK_READER_CACHE_DIR`. The books folder
+  is input-only: never create, rename, or modify files there, even for tests — use a temp root via
   `BOOK_READER_BOOKS_DIR` for fixtures.
-- Never run against the configured books folder for destructive tests; use a small temp fixture (a handful of PDFs,
+- Never run destructive tests against the configured books folder; use a small temp fixture (a handful of PDFs,
   produced e.g. with `pdftoppm`/`pdfunite` from existing books or `printf` minimal PDFs) for unit/integration
   tests.
 - Verification must be observed: run the backend, curl the endpoints, drive the UI in Chromium (the harness

@@ -24,6 +24,12 @@ pub fn expand_home(input: &str) -> PathBuf {
     PathBuf::from(input)
 }
 
+fn resolve_screenshots_dir(override_dir: Option<String>, data_dir: &Path) -> PathBuf {
+    override_dir
+        .map(|value| expand_home(&value))
+        .unwrap_or_else(|| data_dir.join("screenshots"))
+}
+
 impl Config {
     pub fn from_env() -> Self {
         let home = env::var("HOME").unwrap_or_else(|_| "/".into());
@@ -54,9 +60,8 @@ impl Config {
                     .join("book-reader")
             });
 
-        let screenshots_dir = env::var("BOOK_READER_SCREENSHOTS_DIR")
-            .map(|v| expand_home(&v))
-            .unwrap_or_else(|_| PathBuf::from("screenshots"));
+        let screenshots_dir =
+            resolve_screenshots_dir(env::var("BOOK_READER_SCREENSHOTS_DIR").ok(), &data_dir);
 
         let frontend_dist = match env::var("BOOK_READER_FRONTEND_DIST") {
             Ok(v) => Some(expand_home(&v)),
@@ -94,5 +99,23 @@ impl Config {
 
     pub fn thumbs_dir(&self) -> PathBuf {
         self.cache_dir.join("thumbs")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn screenshots_dir_defaults_under_data_dir_and_honors_override() {
+        let data_dir = Path::new("/home/user/.local/share/book-reader");
+        assert_eq!(
+            resolve_screenshots_dir(None, data_dir),
+            data_dir.join("screenshots")
+        );
+        assert_eq!(
+            resolve_screenshots_dir(Some("/tmp/captures".into()), data_dir),
+            PathBuf::from("/tmp/captures")
+        );
     }
 }

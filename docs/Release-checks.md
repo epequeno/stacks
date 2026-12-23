@@ -23,17 +23,17 @@
 
 ## Reader AI relevance filtering verification (2026-12-22)
 
-- **Scope:** investigated the latest reader conversation whose stored sources included unrelated cookbook and other cookbooks despite focus on the active calculus exercises; no live paid
-  OpenRouter completion.
+- **Scope:** investigated a reader conversation whose stored sources included unrelated titles
+  despite focus on the active book; no live paid OpenRouter completion.
 - **Root cause:** query `are you able to see this screenshot?` produced token `able`; substring
-  scoring matched `able` inside `Table of Contents` in cookbook outlines (score 2), and zero-score
+  scoring matched `able` inside `Table of Contents` in unrelated outlines (score 2), and zero-score
   entries were padded into the 10-source limit. The focused book remained `[1]`, but unrelated
-  cookbooks occupied `[2]`–`[10]`.
+  titles occupied `[2]`–`[10]`.
 - **Fix verification:** tokenizer now drops the screenshot/conversational filler so the query has
   no search tokens; scoring uses whole-word matching with simple plural handling; zero-score
   entries are omitted while focus remains first. New unit tests cover tokenizer filler,
   word-boundary/plural matching, the exact screenshot question excluding a cached
-  `Table of Contents` cookbook, and library context omitting zero-score documents.
+  `Table of Contents` outline, and library context omitting zero-score documents.
 - **Tests:** backend 69 tests (36 library units, 7 AI integration, 13 API, 9 index, 4 text-index),
   frontend 142 Vitest tests, desktop 8 tests; backend fmt/Clippy, frontend typecheck and production
   build, desktop compile pass.
@@ -41,18 +41,17 @@
 
 ## AI chat latency, logging, and reader-panel dark theme verification (2026-12-22)
 
-- **Scope:** diagnose the unanswered real screenshot chat from local JSONL/cache timestamps;
+- **Scope:** diagnose an unanswered screenshot chat from local JSONL/cache timestamps;
   verify cached-outline context behavior, dark-theme reader AI attachment rendering, and CLI
-  logging against a fixture backend and local mock OpenRouter SSE server. Local data and any running app were not modified.
-- **Root cause evidence:** the real conversation JSONL had the user message at 13:02:22 and the
+  logging against a fixture backend and local mock OpenRouter SSE server.
+- **Root cause evidence:** the conversation JSONL had the user message at 13:02:22 and the
   assistant request created at 13:03:13 (51 seconds later), with the reply saved as `stopped` at
-  13:03:20; outline cache files in `~/.cache/book-reader/outlines` had 13:03 mtimes. The slow step was
-  lazy `pdftohtml` extraction for every document missing an outline during context construction.
+  13:03:20; outline cache files for the library had 13:03 mtimes. The slow step was lazy
+  `pdftohtml` extraction for every document missing an outline during context construction.
 - **Fix verification:** regression test `library_context_never_extracts_outlines_for_non_focused_docs`
   passed; non-focused documents only read cached outlines, the focused book extracts at most one
   outline, and the background text indexer caches outlines. Fixture `context_ms` was 10 ms (first
-  screenshot chat) and 17 ms (second chat); reading the existing outline cache files via
-  shell took 175 ms.
+  screenshot chat) and 17 ms (second chat).
 - **Tests:** backend 66 tests (33 library units, 7 AI integration, 13 API, 9 index, 4 text-index),
   frontend 142 Vitest tests, desktop 8 tests; backend fmt/Clippy, frontend typecheck and production
   build, desktop compile pass. Added an AI integration test asserting an empty OpenRouter stream
@@ -69,7 +68,7 @@
   `WARN ... OpenRouter request failed ... error=Request(...)` and `WARN ... AI chat finished with
   error` in 19 ms.
 - **Not observed:** a live paid DeepSeek completion (key unset in this shell); a new full-library
-  chat request against the user's running instance.
+  chat request against a live instance.
 
 ## Default model and screenshot browser verification (2026-12-22)
 
@@ -205,7 +204,7 @@ Use `just test` instead of the two test recipes when running them together. Duri
 - [x] **Reader B2–B5:** use page input, keyboard, Contents and internal links. Check panel combinations, two zoom levels, resize, dark mode, restore on restart, rotated highlights, note editing, bookmark jumps, failed saves and page-end activity. Verify HTTP `206` and `416` and bounded nearby canvases on a large file.
 - [x] **Chapter workflow B9–B11:** save a folder link, check inferred ranges and manual corrections, unlink and relink. Compare a selected mark to a different visible chapter. Exercise an existing file, cancelled creation, confirmed creation and an unavailable URI handler. Confirm no files are created merely by configuring or reading.
 - [x] **Round trip B8/B10:** copy with and without note text, try a refused clipboard permission, paste manually, follow the link, close without saving and try both return choices. Confirm edition identity after moving and replacing the PDF. Compare the saved row before and after a temporary visit.
-- [x] **Accessibility and layout:** inspect 1440×900 against design, plus 375px, 768px and a wide desktop. Check keyboard-only navigation, visible focus, Escape, touch targets, long labels and both color schemes. Keep document zoom/panning distinct from accidental application overflow.
+- [x] **Accessibility and layout:** inspect 1440×900 against the design, plus 375px, 768px and a wide desktop. Check keyboard-only navigation, visible focus, Escape, touch targets, long labels and both color schemes. Keep document zoom/panning distinct from accidental application overflow.
 - [x] **Local-only guarantee:** verify reading still works without Obsidian, without a network connection and with the vault link removed. Check that no font, cover, PDF or reading data goes to a remote host. Only the explicitly requested Obsidian action should leave the browser.
 
 ### Handoff
