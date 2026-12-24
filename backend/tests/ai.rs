@@ -187,10 +187,19 @@ async fn spawn_mock(
     (format!("http://127.0.0.1:{port}"), captured, handle)
 }
 
+const TINY_PNG_B64: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+fn tiny_png() -> Vec<u8> {
+    base64::engine::general_purpose::STANDARD
+        .decode(TINY_PNG_B64)
+        .unwrap()
+}
+
 fn png_input() -> Value {
     json!({
         "media_type": "image/png",
-        "data_base64": base64::engine::general_purpose::STANDARD.encode(b"fake-png"),
+        "data_base64": TINY_PNG_B64,
         "filename": "search-tree.png"
     })
 }
@@ -360,6 +369,37 @@ async fn chat_validation_and_missing_key_do_not_create_conversations() {
 }
 
 #[tokio::test]
+async fn chat_rejects_malformed_or_mislabeled_images_without_creating_conversations() {
+    let env = setup(Some("test-key"), "http://127.0.0.1:1").await;
+    let jpeg = base64::engine::general_purpose::STANDARD.encode(b"\xff\xd8\xff\xe0rest");
+    let cases = [
+        json!({"media_type": "image/png", "data_base64": "not base64!!!"}),
+        json!({"media_type": "image/png", "data_base64": ""}),
+        json!({"media_type": "image/png", "data_base64": jpeg}),
+        json!({"media_type": "image/jpeg", "data_base64": TINY_PNG_B64}),
+        json!({"media_type": "image/svg+xml", "data_base64": TINY_PNG_B64}),
+    ];
+    for image in cases {
+        let (status, _, body) = send(
+            &env.app,
+            json_body(
+                "POST",
+                "/api/ai/chat",
+                json!({
+                    "model": "anthropic/claude-sonnet-4.5",
+                    "message": "look",
+                    "images": [image]
+                }),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "image={image}");
+        assert!(!String::from_utf8_lossy(&body).contains("test-key"));
+    }
+    assert!(!env.state.config.data_dir.join("ai/conversations").exists());
+}
+
+#[tokio::test]
 async fn chat_streams_answer_persists_jsonl_source_and_attachment() {
     let sse = concat!(
         "data: {\"choices\":[{\"delta\":{\"content\":\"Start with **Deep Learning** [1].\\n\\n\"}}]}\n\n",
@@ -501,7 +541,7 @@ async fn chat_streams_answer_persists_jsonl_source_and_attachment() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers.get(header::CONTENT_TYPE).unwrap(), "image/png");
-    assert_eq!(body, b"fake-png");
+    assert_eq!(body, tiny_png());
 
     let attachment_dir = env
         .state
@@ -543,7 +583,7 @@ async fn chat_error_is_persisted_and_retry_reuses_user_message() {
         MockResponse::Stream(stream.into()),
     ])
     .await;
-    let env = setup(Some("test-key"), &base_url).await;
+    let env = setup(Some("test-key-401-secret"), &base_url).await;
     seed_book(&env);
 
     let (status, _, body) = send(
@@ -560,6 +600,7 @@ async fn chat_error_is_persisted_and_retry_reuses_user_message() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    assert!(!String::from_utf8_lossy(&body).contains("test-key-401-secret"));
     let events = sse_events(&body);
     let meta = events.iter().find(|event| event["type"] == "meta").unwrap();
     let conversation_id = meta["conversation_id"].as_str().unwrap().to_string();
@@ -578,6 +619,7 @@ async fn chat_error_is_persisted_and_retry_reuses_user_message() {
             .unwrap(),
     )
     .await;
+    assert!(!String::from_utf8_lossy(&body).contains("test-key-401-secret"));
     let detail: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(detail["messages"].as_array().unwrap().len(), 2);
     assert_eq!(detail["messages"][1]["status"], "error");
@@ -639,6 +681,7 @@ async fn chat_error_is_persisted_and_retry_reuses_user_message() {
     )
     .unwrap();
     assert_eq!(jsonl.lines().count(), 4);
+    assert!(!jsonl.contains("test-key-401-secret"));
     mock.abort();
 }
 
@@ -948,6 +991,9 @@ async fn conversation_and_attachment_endpoints_reject_invalid_ids_and_traversal(
         "/api/ai/conversations/..%2Fescape",
         "/api/ai/conversations/..%2Fescape/attachments/secret.png",
         "/api/ai/conversations/valid-id/attachments/..%2F..%2Fsecret.png",
+        "/api/ai/conversations/valid-id/attachments/..",
+        "/api/ai/conversations/valid-id/attachments/.hidden.png",
+        "/api/ai/conversations/valid-id/attachments/file%5Cname.png",
         "/api/ai/conversations/valid-id/attachments/bad.svg",
     ] {
         let (status, _, body) = send(

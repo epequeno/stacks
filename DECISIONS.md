@@ -2,6 +2,25 @@
 
 Deviations and choices not locked by `PLAN.md`. Append newest entries at the top.
 
+## Security testing hardening (2026-12-24)
+
+- **Image validation and content sniffing.** `decode_image` now rejects base64 payloads whose encoded
+  length exceeds the 10 MB decoded limit before allocating, and verifies the decoded magic bytes
+  (PNG, JPEG, GIF, WebP) match the declared media type. This prevents arbitrary files from being
+  stored as `image/png` screenshots/attachments or returned with an image content type. The AI
+  attachment and screenshot endpoints reject invalid base64, empty, oversized, and mislabeled data.
+- **katex override.** Nested `katex@0.16.x` copies pulled in by `rehype-katex` and
+  `micromark-extension-math` carried a low-severity prototype-pollution advisory; `frontend/package.json`
+  now overrides `katex` to `^0.19.1` so `npm audit` reports zero vulnerabilities and all math
+  rendering uses the single top-level version.
+- **Security tests.** Added unit/API tests for image signature and size checks, malformed screenshot
+  uploads, attachment filename traversal variants, API-key absence from error responses,
+  conversation detail, and persisted JSONL, plus frontend tests asserting `ChatMarkdown` escapes raw
+  HTML, strips `javascript:`/`vbscript:`/`data:text/html` URLs, sets `rel="noreferrer noopener"` on
+  external links, and still renders KaTeX math under the override. Existing CI `audit` job
+  (`cargo-deny` for backend/desktop, `npm audit --audit-level=high`) and `just audit` remain the
+  dependency-vulnerability gate.
+
 ## Bad PDF title metadata fallback (2026-12-24)
 
 - **Title normalization.** Backend `display_title` and frontend `displayTitle` reject embedded

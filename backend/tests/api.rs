@@ -1420,6 +1420,47 @@ async fn screenshots_save_to_local_folder_and_are_served() {
 }
 
 #[tokio::test]
+async fn screenshots_reject_malformed_or_mislabeled_images() {
+    use base64::Engine as _;
+    const TINY_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let env = setup().await;
+    let jpeg = base64::engine::general_purpose::STANDARD.encode(b"\xff\xd8\xff\xe0rest");
+    let text = base64::engine::general_purpose::STANDARD.encode(b"<html><script>alert(1)</script>");
+    let cases = [
+        ("image/png", jpeg.as_str()),
+        ("image/png", text.as_str()),
+        ("image/png", "not base64!!!"),
+        ("image/png", ""),
+        ("image/jpeg", TINY_PNG),
+    ];
+    for (media_type, data_base64) in cases {
+        let (status, _, body) = send(
+            &env.app,
+            json_body(
+                "POST",
+                "/api/screenshots",
+                json!({
+                    "media_type": media_type,
+                    "data_base64": data_base64
+                }),
+            ),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "media_type={media_type} data={data_base64}"
+        );
+        assert!(String::from_utf8_lossy(&body).contains("error"));
+    }
+    let dir = &env.state.config.screenshots_dir;
+    assert!(
+        !dir.exists() || fs::read_dir(dir).unwrap().next().is_none(),
+        "rejected screenshots must not be written"
+    );
+}
+
+#[tokio::test]
 async fn shelf_pin_filter_detail_and_removal() {
     let env = setup().await;
     let a = env

@@ -767,6 +767,18 @@ fn sanitize_filename(name: &str) -> String {
         .to_string()
 }
 
+const MAX_BASE64_LEN: usize = MAX_IMAGE_BYTES.div_ceil(3) * 4;
+
+fn matches_image_signature(bytes: &[u8], ext: &str) -> bool {
+    match ext {
+        "png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "jpg" => bytes.starts_with(&[0xff, 0xd8, 0xff]),
+        "gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+        "webp" => bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP",
+        _ => false,
+    }
+}
+
 pub fn decode_image(input: &AiImageInput) -> Result<(Vec<u8>, &'static str), String> {
     let ext = match input.media_type.as_str() {
         "image/png" => "png",
@@ -780,6 +792,9 @@ pub fn decode_image(input: &AiImageInput) -> Result<(Vec<u8>, &'static str), Str
         .split_once("base64,")
         .map(|(_, value)| value)
         .unwrap_or(raw);
+    if raw.len() > MAX_BASE64_LEN {
+        return Err("image is larger than 10 MB".into());
+    }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(raw)
         .map_err(|_| "invalid image data".to_string())?;
@@ -788,6 +803,9 @@ pub fn decode_image(input: &AiImageInput) -> Result<(Vec<u8>, &'static str), Str
     }
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err("image is larger than 10 MB".into());
+    }
+    if !matches_image_signature(&bytes, ext) {
+        return Err("image data does not match its declared media type".into());
     }
     Ok((bytes, ext))
 }
@@ -1852,6 +1870,43 @@ mod tests {
     use crate::db::Db;
     use std::fs;
 
+    #[test]
+    fn decode_image_validates_size_and_declared_signature() {
+        use base64::Engine as _;
+        let input = |media_type: &str, data_base64: String| AiImageInput {
+            media_type: media_type.into(),
+            data_base64,
+            filename: None,
+        };
+
+        let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nrest");
+        let (bytes, ext) =
+            decode_image(&input("image/png", format!("data:image/png;base64,{png}"))).unwrap();
+        assert_eq!(ext, "png");
+        assert_eq!(bytes, b"\x89PNG\r\n\x1a\nrest");
+
+        for (media_type, bytes) in [
+            ("image/png", b"GIF89a".as_slice()),
+            ("image/jpeg", b"\x89PNG\r\n\x1a\n".as_slice()),
+            ("image/gif", b"not-a-gif".as_slice()),
+            ("image/webp", b"RIFFxxxxWAVE".as_slice()),
+        ] {
+            let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+            let error = decode_image(&input(media_type, encoded)).unwrap_err();
+            assert!(
+                error.contains("does not match its declared media type"),
+                "{media_type}: {error}"
+            );
+        }
+
+        // Oversized input is rejected before allocating the decoded buffer.
+        let oversize = "!".repeat(MAX_BASE64_LEN + 1);
+        let error = decode_image(&input("image/png", oversize)).unwrap_err();
+        assert!(error.contains("larger than 10 MB"));
+
+        assert!(decode_image(&input("image/png", String::new())).is_err());
+        assert!(decode_image(&input("image/svg+xml", png.clone())).is_err());
+    }
     #[test]
     fn curated_models_all_accept_images() {
         let models = curated_models();
