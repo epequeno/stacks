@@ -7,7 +7,7 @@ import {
 } from "react";
 import { api } from "../api";
 import { ChatMarkdown } from "../ask/ChatMarkdown";
-import { formatModelLabel, sourceHref, visibleSources } from "../ask/ask";
+import { formatModelLabel, sourceHref, visibleSources } from "../ask/askModel";
 import { streamChat } from "../ask/stream";
 import { Icon } from "../catalog/Icon";
 import { errorMessage } from "../format";

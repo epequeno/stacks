@@ -7,7 +7,7 @@ import {
   textIndexProgress,
   validateImageFile,
   visibleSources,
-} from "./ask";
+} from "./askModel";
 import { parseSseBuffer } from "./stream";
 import type { AiModel, AiSource, AiTextIndexStatus } from "../types";
 

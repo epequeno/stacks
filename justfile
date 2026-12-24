@@ -71,6 +71,23 @@ install-desktop: backend-release desktop-build
 uninstall-desktop:
   bash desktop/install.sh --uninstall
 
+# Install Stacks as a macOS app bundle in ~/Applications (Dock icon, app menu)
+install-desktop-macos: backend-release desktop-build
+  bash desktop/install-macos.sh
+
+# Remove the macOS app bundle created by install-desktop-macos
+uninstall-desktop-macos:
+  bash desktop/install-macos.sh --uninstall
+
+# Pull, rebuild and reinstall the macOS app bundle (reopens it if it was running)
+update-macos:
+  git pull --ff-only
+  just install-desktop-macos
+
+# Install git hooks that rebuild the macOS app bundle after pulls touching app sources
+install-git-hooks:
+  bash desktop/install-macos.sh --install-hooks
+
 # Build backend and frontend
 build: backend-build frontend-build
 
@@ -80,7 +97,7 @@ test: backend-test frontend-test desktop-test
 # Format and lint desktop shell and scripts
 check-desktop:
   cd desktop && cargo fmt --check && cargo clippy --all-targets -- -D warnings
-  bash -n desktop/run.sh desktop/install.sh desktop/tests/scripts.sh
+  bash -n desktop/run.sh desktop/install.sh desktop/install-macos.sh desktop/tests/scripts.sh desktop/git-hooks/post-merge desktop/git-hooks/post-rewrite desktop/git-hooks/rebuild-if-changed.sh
 
 # Run backend against the configured books folder using the built frontend
 run: build

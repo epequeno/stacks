@@ -10,6 +10,7 @@ dist/
 backend/test-tmp/
 frontend/public/pdfjs/
 /screenshots/
+desktop/gen/schemas/macOS-schema.json
 
 # Share only the project vault's portable note settings.
 /docs/.obsidian/*

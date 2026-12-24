@@ -32,7 +32,7 @@ import {
   textIndexProgress,
   validateImageFile,
   visibleSources,
-} from "./ask";
+} from "./askModel";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { streamChat } from "./stream";
 
