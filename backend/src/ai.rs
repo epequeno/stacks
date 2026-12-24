@@ -2399,4 +2399,60 @@ mod tests {
         );
         assert_eq!(library_search_tool()["function"]["name"], "search_library");
     }
+
+    #[test]
+    fn history_keywords_retrieve_other_books_for_weak_follow_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        let books = tmp.path().join("books");
+        let cache = tmp.path().join("cache");
+        fs::create_dir_all(&books).unwrap();
+        fs::create_dir_all(cache.join("outlines")).unwrap();
+        let db = Db::open_memory().unwrap();
+        let proof = db
+            .insert_document("hash-proof", "math/book-of-proof.pdf", 120, 1, 1)
+            .unwrap();
+        db.update_document_metadata(
+            proof,
+            Some(300),
+            Some("Book of Proof"),
+            Some("Richard Hammack"),
+        )
+        .unwrap();
+        let other = db
+            .insert_document("hash-other", "linux/shell.pdf", 100, 1, 1)
+            .unwrap();
+        db.update_document_metadata(other, Some(300), Some("Shell Tools"), Some("Jane Doe"))
+            .unwrap();
+        let outline = vec![OutlineItem {
+            title: "Injective and Surjective Functions".into(),
+            page: 42,
+            depth: 0,
+        }];
+        fs::write(
+            cache.join("outlines/hash-proof.json"),
+            serde_json::to_string(&outline).unwrap(),
+        )
+        .unwrap();
+
+        let history = vec![
+            stored("user", "Explain injective and surjective functions"),
+            stored("assistant", "A function maps inputs to outputs [1]."),
+        ];
+        let query = retrieval_query(
+            "Ok what other books in my library discuss this topic in greater detail?",
+            &history,
+        );
+        let context = build_library_context(&db, &cache, &books, &query, 4);
+        assert_eq!(context.candidates[0].source.title, "Book of Proof");
+        assert_eq!(
+            context.candidates[0].source.chapter_title.as_deref(),
+            Some("Injective and Surjective Functions")
+        );
+        assert!(
+            !context
+                .candidates
+                .iter()
+                .any(|c| c.source.title == "Shell Tools")
+        );
+    }
 }
