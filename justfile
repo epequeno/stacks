@@ -71,7 +71,7 @@ install-desktop: backend-release desktop-build
 uninstall-desktop:
   bash desktop/install.sh --uninstall
 
-# Install Stacks as a macOS app bundle in ~/Applications (Dock icon, app menu)
+# Install Stacks as a macOS app bundle in /Applications (Dock icon, app menu)
 install-desktop-macos: backend-release desktop-build
   bash desktop/install-macos.sh
 

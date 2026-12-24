@@ -11,7 +11,7 @@ prev="$(git rev-parse -q --verify ORIG_HEAD 2>/dev/null || true)"
 if git diff --quiet "$prev" HEAD -- backend frontend desktop justfile 2>/dev/null; then
   exit 0
 fi
-echo "Stacks: app sources changed; rebuilding and reinstalling ~/Applications/Stacks.app" >&2
+echo "Stacks: app sources changed; rebuilding and reinstalling the Stacks app bundle" >&2
 if ! command -v just >/dev/null 2>&1; then
   echo "Stacks: 'just' not found; run 'just install-desktop-macos' manually" >&2
   exit 0

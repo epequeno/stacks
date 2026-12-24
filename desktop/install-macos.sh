@@ -6,7 +6,13 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP="${STACKS_APP_BUNDLE:-$HOME/Applications/Stacks.app}"
+if [[ -n "${STACKS_APP_BUNDLE:-}" ]]; then
+  APP="$STACKS_APP_BUNDLE"
+elif [[ -w /Applications ]]; then
+  APP="/Applications/Stacks.app"
+else
+  APP="$HOME/Applications/Stacks.app"
+fi
 APP_ID="local.stacks.book-reader"
 VERSION="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$ROOT/desktop/tauri.conf.json" | head -n 1)"
 BACKEND_BIN="$ROOT/backend/target/release/book-reader"
@@ -273,5 +279,5 @@ if [[ "$WAS_RUNNING" == 1 ]]; then
   open "$APP"
   echo "Reopened the running Stacks app with the new build."
 fi
-echo "Launch it from ~/Applications, Spotlight or Dock; data stays in ~/.local/share/book-reader."
+echo "Launch it from /Applications (or Spotlight); data stays in ~/.local/share/book-reader."
 echo "Git hooks installed: pulls that change app sources rebuild and reinstall automatically."
