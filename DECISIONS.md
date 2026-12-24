@@ -2,6 +2,14 @@
 
 Deviations and choices not locked by `PLAN.md`. Append newest entries at the top.
 
+## Bad PDF title metadata fallback (2026-12-24)
+
+- **Title normalization.** Backend `display_title` and frontend `displayTitle` reject embedded
+  metadata that is an untitled placeholder, a filename with a document extension, or an ISBN
+  (10/13 digits with optional hyphens/spaces), falling back to the PDF filename stem. This keeps
+  title sorting, activity labels, Ask sources and reader headings readable when a PDF carries
+  publisher/ISBN-derived metadata.
+
 ## Code quality and dependency auditing (2026-12-23)
 
 - **Frontend linting and TS strictness.** Added `@biomejs/biome` (`frontend/biome.json`, `npm run lint`

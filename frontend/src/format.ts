@@ -11,9 +11,18 @@ export function filenameStem(path: string): string {
   return name.replace(/\.[^.]+$/, "");
 }
 
+const FILE_EXTENSION_TITLE = /\.(pdf|djvu|djv|epub|mobi|azw3)$/i;
+const UNTITLED_TITLE = /^(untitled|untitled document|unknown|unknown title)$/i;
+
+function isBadPdfTitle(title: string): boolean {
+  if (UNTITLED_TITLE.test(title) || FILE_EXTENSION_TITLE.test(title)) return true;
+  const compact = title.replace(/[\s-]/g, "");
+  return /^(?:\d{9}[\dX]|\d{13})$/i.test(compact);
+}
+
 export function displayTitle(title: string | null | undefined, path: string): string {
   const t = title?.trim();
-  return t && t.length > 0 ? t : filenameStem(path);
+  return t && t.length > 0 && !isBadPdfTitle(t) ? t : filenameStem(path);
 }
 
 export function formatBytes(bytes: number): string {

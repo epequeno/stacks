@@ -16,6 +16,20 @@ describe("format helpers", () => {
     expect(displayTitle("Real Title", "a/b/ignored.pdf")).toBe("Real Title");
   });
 
+  it("ignores filename, ISBN, and untitled PDF metadata", () => {
+    const path = "math/general-math/Tao - Solving Mathematical Problems (2006).pdf";
+    expect(displayTitle("0199205612.pdf", path)).toBe(
+      "Tao - Solving Mathematical Problems (2006)",
+    );
+    expect(displayTitle("978-0-19-920561-2", path)).toBe(
+      "Tao - Solving Mathematical Problems (2006)",
+    );
+    expect(displayTitle("Untitled", path)).toBe("Tao - Solving Mathematical Problems (2006)");
+    expect(displayTitle("Operating.PDF", path)).toBe("Tao - Solving Mathematical Problems (2006)");
+    expect(displayTitle("Text.djvu", path)).toBe("Tao - Solving Mathematical Problems (2006)");
+    expect(displayTitle("A Real Book: Subtitle", path)).toBe("A Real Book: Subtitle");
+  });
+
   it("formats byte sizes", () => {
     expect(formatBytes(512)).toBe("512 B");
     expect(formatBytes(2048)).toBe("2.0 KB");

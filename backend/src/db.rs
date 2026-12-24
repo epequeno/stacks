@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde_json::Value;
 
 use crate::model::{
@@ -109,10 +109,35 @@ pub struct Db {
     conn: Mutex<Connection>,
 }
 
+fn is_bad_pdf_title(title: &str) -> bool {
+    let lower = title.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "untitled" | "untitled document" | "unknown" | "unknown title"
+    ) {
+        return true;
+    }
+    if [".pdf", ".djvu", ".djv", ".epub", ".mobi", ".azw3"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+    {
+        return true;
+    }
+    let compact: Vec<char> = lower
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect();
+    let isbn10 = compact.len() == 10
+        && compact[..9].iter().all(|c| c.is_ascii_digit())
+        && (compact[9].is_ascii_digit() || compact[9] == 'x');
+    let isbn13 = compact.len() == 13 && compact.iter().all(|c| c.is_ascii_digit());
+    isbn10 || isbn13
+}
+
 pub fn display_title(title: &Option<String>, path: &str) -> String {
     if let Some(t) = title {
         let t = t.trim();
-        if !t.is_empty() {
+        if !t.is_empty() && !is_bad_pdf_title(t) {
             return t.to_string();
         }
     }
@@ -502,22 +527,29 @@ impl Db {
 
     /// Remove documents and every row that references them.
     pub fn delete_documents(&self, ids: &[i64]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
-        for id in ids {
-            for sql in [
-                "DELETE FROM doc_pages_fts WHERE doc_id = ?1",
-                "DELETE FROM events WHERE doc_id = ?1",
-                "DELETE FROM reading_state WHERE doc_id = ?1",
-                "DELETE FROM annotations WHERE doc_id = ?1",
-                "DELETE FROM book_folders WHERE doc_id = ?1",
-                "DELETE FROM shelf_items WHERE doc_id = ?1",
-                "DELETE FROM doc_text_index WHERE doc_id = ?1",
-                "DELETE FROM documents WHERE id = ?1",
-            ] {
-                tx.execute(sql, params![id])?;
-            }
+        let placeholders = std::iter::repeat_n("?", ids.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        for table in [
+            "doc_pages_fts",
+            "doc_text_index",
+            "chapter_notes",
+            "book_folders",
+            "shelf_items",
+            "annotations",
+            "reading_state",
+            "events",
+        ] {
+            let sql = format!("DELETE FROM {table} WHERE doc_id IN ({placeholders})");
+            tx.execute(&sql, params_from_iter(ids.iter()))?;
         }
+        let sql = format!("DELETE FROM documents WHERE id IN ({placeholders})");
+        tx.execute(&sql, params_from_iter(ids.iter()))?;
         tx.commit()?;
         Ok(())
     }
@@ -1379,6 +1411,27 @@ mod tests {
         let dirs = db.dirs().unwrap();
         assert_eq!(dirs.iter().find(|d| d.path == "math").unwrap().count, 2);
         assert_eq!(dirs.iter().find(|d| d.path == "physics").unwrap().count, 1);
+    }
+
+    #[test]
+    fn display_title_ignores_bad_metadata() {
+        let path = "math/general-math/Tao - Solving Mathematical Problems (2006).pdf";
+        for bad in [
+            Some("0199205612.pdf".to_string()),
+            Some("978-0-19-920561-2".to_string()),
+            Some("Untitled".to_string()),
+            Some("Operating.PDF".to_string()),
+            Some("Text.djvu".to_string()),
+        ] {
+            assert_eq!(
+                display_title(&bad, path),
+                "Tao - Solving Mathematical Problems (2006)"
+            );
+        }
+        assert_eq!(
+            display_title(&Some("A Real Book: Subtitle".to_string()), path),
+            "A Real Book: Subtitle"
+        );
     }
 
     #[test]
