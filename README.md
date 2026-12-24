@@ -136,7 +136,9 @@ the chosen OpenRouter model. The default curated model is
 offered. Answers render Markdown and LaTeX with KaTeX and link back to cited pages. Context combines
 catalog metadata, cached PDF outlines and local `pdftotext` excerpts indexed in SQLite FTS5
 (background indexing runs when a key is configured, capped at 2,000 pages, 50,000 characters per
-page and 3,000,000 characters per document). Conversations are append-only JSONL files under
+page and 3,000,000 characters per document). Follow-up questions inherit keywords from recent
+user messages, a small rewrite call resolves references like "this topic" into search terms, and
+the model can call a local `search_library` tool to pull in more candidates. Conversations are append-only JSONL files under
 `data/ai/conversations/<id>.jsonl`; attachments live under `data/ai/attachments/<id>/`.
 
 In the reader, toggle **Ask AI** (or press `a`) to ask about the current page or selected passage in

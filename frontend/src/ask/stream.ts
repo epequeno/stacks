@@ -10,6 +10,7 @@ export type ChatStreamEvent =
       sources: AiSource[];
     }
   | { type: "delta"; text: string }
+  | { type: "sources"; sources: AiSource[] }
   | { type: "done"; status?: string; usage?: Record<string, unknown> | null }
   | { type: "error"; message: string };
 
@@ -37,6 +38,7 @@ export function parseSseBuffer(buffer: string): SseParseResult {
         typeof value === "object" &&
         (value.type === "meta" ||
           value.type === "delta" ||
+          value.type === "sources" ||
           value.type === "done" ||
           value.type === "error")
       ) {

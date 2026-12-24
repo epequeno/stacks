@@ -616,6 +616,18 @@ export function Ask({
                   }
                 : previous,
             );
+          } else if (event.type === "sources") {
+            const target = streamAssistantIdRef.current;
+            setConversation((previous) =>
+              previous
+                ? {
+                    ...previous,
+                    messages: previous.messages.map((message) =>
+                      message.id === target ? { ...message, sources: event.sources } : message,
+                    ),
+                  }
+                : previous,
+            );
           } else if (event.type === "error") {
             settled = true;
             const target = streamAssistantIdRef.current;

@@ -1169,6 +1169,17 @@ impl Db {
         Ok(true)
     }
 
+    /// Number of indexed documents whose text contains the token.
+    pub fn text_token_doc_frequency(&self, token: &str) -> Result<i64> {
+        let conn = self.conn.lock().unwrap();
+        let query = format!("\"{}\"", token.replace('"', "\"\""));
+        conn.query_row(
+            "SELECT COUNT(DISTINCT doc_id) FROM doc_pages_fts WHERE doc_pages_fts MATCH ?1",
+            params![query],
+            |row| row.get(0),
+        )
+    }
+
     pub fn search_text_pages(
         &self,
         fts_query: &str,

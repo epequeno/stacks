@@ -16,9 +16,11 @@ use tokio_stream::wrappers::ReceiverStream;
 use uuid::Uuid;
 
 use crate::ai::{
-    AiImageInput, AiSource, MAX_IMAGES, OpenRouterEvent, ReaderFocus, StoredMessage,
-    build_library_context, build_openrouter_messages, build_reader_context, conversation_title,
-    curated_models, decode_image, now_ms, parse_openrouter_sse_line,
+    AiImageInput, AiSource, ContextCandidate, MAX_IMAGES, MAX_TOOL_ROUNDS, OpenRouterEvent,
+    ReaderFocus, StoredMessage, ToolCallDelta, build_library_context, build_openrouter_messages,
+    build_reader_context, build_rewrite_messages, conversation_title, curated_models, decode_image,
+    library_search_result, library_search_tool, needs_query_rewrite, now_ms,
+    parse_openrouter_sse_line, parse_rewrite_reply, retrieval_query,
 };
 use crate::state::AppState;
 
@@ -359,11 +361,35 @@ async fn chat_inner(
     };
 
     let context_started = Instant::now();
+    let mut query = retrieval_query(&current_text, &history);
+    let mut rewrite_ms = 0u128;
+    if needs_query_rewrite(&current_text) && !history.is_empty() && query != current_text {
+        let rewrite_started = Instant::now();
+        match state
+            .ai
+            .openrouter_complete(
+                &request.model,
+                &build_rewrite_messages(&history, &current_text),
+            )
+            .await
+        {
+            Ok(reply) => {
+                if let Some(rewritten) = parse_rewrite_reply(&reply) {
+                    query = rewritten;
+                }
+            }
+            Err(error) => tracing::warn!(
+                error = ?error,
+                "AI query rewrite failed; falling back to history keywords"
+            ),
+        }
+        rewrite_ms = rewrite_started.elapsed().as_millis();
+    }
     let context = {
         let db = state.db.clone();
         let cache = state.config.cache_dir.clone();
         let books = state.config.books_dir.clone();
-        let query = current_text.clone();
+        let query = query.clone();
         tokio::task::spawn_blocking(move || match reader_focus {
             Some(focus) => build_reader_context(&db, &cache, &books, &query, 10, focus),
             None => build_library_context(&db, &cache, &books, &query, 10),
@@ -382,6 +408,8 @@ async fn chat_inner(
         model = %request.model,
         sources = sources.len(),
         context_ms,
+        rewrite_ms,
+        retrieval = %query,
         "AI context ready"
     );
     let image_urls = state
@@ -416,105 +444,191 @@ async fn chat_inner(
         let mut usage: Option<Value> = None;
         let mut error: Option<String> = None;
         let mut client_gone = false;
+        let mut sources = sources;
+        let mut messages = messages;
+        let tools = library_search_tool();
         let openrouter_started = Instant::now();
-        tracing::info!(
-            conversation_id = %conversation_id,
-            model = %model,
-            messages = messages.len(),
-            image_inputs = image_urls.len(),
-            "OpenRouter request starting"
-        );
+        let mut rounds = 0usize;
+        let mut round_text = String::new();
+        let mut tool_calls: Vec<PendingToolCall> = Vec::new();
 
-        match task_state.ai.openrouter_chat(&model, &messages).await {
-            Err(failure) => {
-                tracing::warn!(
-                    conversation_id = %conversation_id,
-                    model = %model,
-                    error = ?failure,
-                    elapsed_ms = openrouter_started.elapsed().as_millis(),
-                    "OpenRouter request failed"
-                );
-                error = Some(failure.user_message());
-            }
-            Ok(response) => {
-                tracing::info!(
-                    conversation_id = %conversation_id,
-                    model = %model,
-                    elapsed_ms = openrouter_started.elapsed().as_millis(),
-                    "OpenRouter stream connected"
-                );
-                let mut stream = response.bytes_stream();
-                let mut buffer = String::new();
-                let mut first_delta = false;
-                'chunks: while let Some(chunk) = stream.next().await {
-                    let bytes = match chunk {
-                        Ok(bytes) => bytes,
-                        Err(chunk_error) => {
-                            tracing::warn!(
-                                conversation_id = %conversation_id,
-                                model = %model,
-                                error = %chunk_error,
-                                "OpenRouter stream read failed"
-                            );
-                            error = Some("Connection to OpenRouter lost".into());
-                            break;
-                        }
-                    };
-                    buffer.push_str(&String::from_utf8_lossy(&bytes));
-                    while let Some(position) = buffer.find('\n') {
-                        let line = buffer[..position].trim_end_matches('\r').to_string();
-                        buffer.drain(..=position);
-                        match parse_openrouter_sse_line(&line) {
-                            OpenRouterEvent::Delta(text) => {
-                                if !first_delta {
-                                    first_delta = true;
-                                    tracing::info!(
-                                        conversation_id = %conversation_id,
-                                        model = %model,
-                                        elapsed_ms = openrouter_started.elapsed().as_millis(),
-                                        "OpenRouter first token received"
-                                    );
-                                }
-                                answer.push_str(&text);
-                                if tx
-                                    .send(Ok(sse_event(json!({"type": "delta", "text": text}))))
-                                    .await
-                                    .is_err()
-                                {
-                                    client_gone = true;
-                                    break 'chunks;
-                                }
-                            }
-                            OpenRouterEvent::Done(Some(value)) => usage = Some(value),
-                            OpenRouterEvent::Done(None) => break 'chunks,
-                            OpenRouterEvent::Error(message) => {
+        'rounds: loop {
+            let allow_tools = rounds < MAX_TOOL_ROUNDS;
+            round_text.clear();
+            tool_calls.clear();
+            tracing::info!(
+                conversation_id = %conversation_id,
+                model = %model,
+                round = rounds,
+                messages = messages.len(),
+                image_inputs = image_urls.len(),
+                "OpenRouter request starting"
+            );
+
+            match task_state
+                .ai
+                .openrouter_chat(&model, &messages, allow_tools.then_some(&tools))
+                .await
+            {
+                Err(failure) => {
+                    tracing::warn!(
+                        conversation_id = %conversation_id,
+                        model = %model,
+                        error = ?failure,
+                        elapsed_ms = openrouter_started.elapsed().as_millis(),
+                        "OpenRouter request failed"
+                    );
+                    error = Some(failure.user_message());
+                }
+                Ok(response) => {
+                    tracing::info!(
+                        conversation_id = %conversation_id,
+                        model = %model,
+                        elapsed_ms = openrouter_started.elapsed().as_millis(),
+                        "OpenRouter stream connected"
+                    );
+                    let mut stream = response.bytes_stream();
+                    let mut buffer = String::new();
+                    let mut first_delta = false;
+                    'chunks: while let Some(chunk) = stream.next().await {
+                        let bytes = match chunk {
+                            Ok(bytes) => bytes,
+                            Err(chunk_error) => {
                                 tracing::warn!(
                                     conversation_id = %conversation_id,
                                     model = %model,
-                                    error = %message,
-                                    "OpenRouter stream error event"
+                                    error = %chunk_error,
+                                    "OpenRouter stream read failed"
                                 );
-                                error = Some(message);
-                                break 'chunks;
+                                error = Some("Connection to OpenRouter lost".into());
+                                break;
                             }
-                            OpenRouterEvent::Ignore => {}
+                        };
+                        buffer.push_str(&String::from_utf8_lossy(&bytes));
+                        while let Some(position) = buffer.find('\n') {
+                            let line = buffer[..position].trim_end_matches('\r').to_string();
+                            buffer.drain(..=position);
+                            match parse_openrouter_sse_line(&line) {
+                                OpenRouterEvent::Delta(text) => {
+                                    if !first_delta {
+                                        first_delta = true;
+                                        tracing::info!(
+                                            conversation_id = %conversation_id,
+                                            model = %model,
+                                            elapsed_ms = openrouter_started.elapsed().as_millis(),
+                                            "OpenRouter first token received"
+                                        );
+                                    }
+                                    answer.push_str(&text);
+                                    round_text.push_str(&text);
+                                    if tx
+                                        .send(Ok(sse_event(json!({"type": "delta", "text": text}))))
+                                        .await
+                                        .is_err()
+                                    {
+                                        client_gone = true;
+                                        break 'chunks;
+                                    }
+                                }
+                                OpenRouterEvent::ToolCalls(deltas) => {
+                                    for delta in deltas {
+                                        merge_tool_call(&mut tool_calls, delta);
+                                    }
+                                }
+                                OpenRouterEvent::Done(Some(value)) => usage = Some(value),
+                                OpenRouterEvent::Done(None) => break 'chunks,
+                                OpenRouterEvent::Error(message) => {
+                                    tracing::warn!(
+                                        conversation_id = %conversation_id,
+                                        model = %model,
+                                        error = %message,
+                                        "OpenRouter stream error event"
+                                    );
+                                    error = Some(message);
+                                    break 'chunks;
+                                }
+                                OpenRouterEvent::Ignore => {}
+                            }
                         }
                     }
-                }
-                if !client_gone && error.is_none() && !buffer.trim().is_empty() {
-                    match parse_openrouter_sse_line(buffer.trim()) {
-                        OpenRouterEvent::Delta(text) => {
-                            answer.push_str(&text);
-                            let _ = tx
-                                .send(Ok(sse_event(json!({"type": "delta", "text": text}))))
-                                .await;
+                    if !client_gone && error.is_none() && !buffer.trim().is_empty() {
+                        match parse_openrouter_sse_line(buffer.trim()) {
+                            OpenRouterEvent::Delta(text) => {
+                                answer.push_str(&text);
+                                round_text.push_str(&text);
+                                let _ = tx
+                                    .send(Ok(sse_event(json!({"type": "delta", "text": text}))))
+                                    .await;
+                            }
+                            OpenRouterEvent::ToolCalls(deltas) => {
+                                for delta in deltas {
+                                    merge_tool_call(&mut tool_calls, delta);
+                                }
+                            }
+                            OpenRouterEvent::Done(Some(value)) => usage = Some(value),
+                            OpenRouterEvent::Error(message) => error = Some(message),
+                            OpenRouterEvent::Done(None) | OpenRouterEvent::Ignore => {}
                         }
-                        OpenRouterEvent::Done(Some(value)) => usage = Some(value),
-                        OpenRouterEvent::Error(message) => error = Some(message),
-                        OpenRouterEvent::Done(None) | OpenRouterEvent::Ignore => {}
                     }
                 }
             }
+
+            if client_gone || error.is_some() {
+                break 'rounds;
+            }
+            tool_calls.retain(|call| !call.name.is_empty());
+            if tool_calls.is_empty() || !allow_tools {
+                break 'rounds;
+            }
+            let call_ids: Vec<String> = tool_calls
+                .iter()
+                .enumerate()
+                .map(|(position, call)| {
+                    if call.id.is_empty() {
+                        format!("call_{rounds}_{position}")
+                    } else {
+                        call.id.clone()
+                    }
+                })
+                .collect();
+            let calls_json: Vec<Value> = tool_calls
+                .iter()
+                .zip(call_ids.iter())
+                .map(|(call, id)| {
+                    json!({
+                        "id": id,
+                        "type": "function",
+                        "function": {"name": call.name, "arguments": call.arguments}
+                    })
+                })
+                .collect();
+            messages.push(json!({
+            "role": "assistant",
+            "content": if round_text.is_empty() { Value::Null } else { Value::String(round_text.clone()) },
+            "tool_calls": calls_json,
+        }));
+            let mut sources_changed = false;
+            for (position, call) in tool_calls.iter().enumerate() {
+                let outcome = run_library_search(&task_state, call, &mut sources).await;
+                sources_changed |= outcome.added_sources;
+                messages.push(json!({
+                    "role": "tool",
+                    "tool_call_id": call_ids[position],
+                    "content": outcome.text,
+                }));
+            }
+            if sources_changed
+                && tx
+                    .send(Ok(sse_event(
+                        json!({"type": "sources", "sources": sources}),
+                    )))
+                    .await
+                    .is_err()
+            {
+                client_gone = true;
+                break 'rounds;
+            }
+            rounds += 1;
         }
 
         if !client_gone && error.is_none() && answer.trim().is_empty() {
@@ -602,6 +716,105 @@ async fn chat_inner(
     Ok(Sse::new(ReceiverStream::new(rx))
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
         .into_response())
+}
+
+#[derive(Default, Clone)]
+struct PendingToolCall {
+    id: String,
+    name: String,
+    arguments: String,
+}
+
+struct LibrarySearchOutcome {
+    text: String,
+    added_sources: bool,
+}
+
+fn merge_tool_call(calls: &mut Vec<PendingToolCall>, delta: ToolCallDelta) {
+    while calls.len() <= delta.index {
+        calls.push(PendingToolCall::default());
+    }
+    let slot = &mut calls[delta.index];
+    if let Some(id) = delta.id {
+        slot.id = id;
+    }
+    if let Some(name) = delta.name {
+        slot.name = name;
+    }
+    if let Some(arguments) = delta.arguments {
+        slot.arguments.push_str(&arguments);
+    }
+}
+
+async fn run_library_search(
+    state: &AppState,
+    call: &PendingToolCall,
+    sources: &mut Vec<AiSource>,
+) -> LibrarySearchOutcome {
+    if call.name != "search_library" {
+        return LibrarySearchOutcome {
+            text: format!("Unknown tool: {}", call.name),
+            added_sources: false,
+        };
+    }
+    let args: Value = serde_json::from_str(&call.arguments).unwrap_or(Value::Null);
+    let query: String = args
+        .get("query")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .take(400)
+        .collect();
+    if query.is_empty() {
+        return LibrarySearchOutcome {
+            text: "search_library requires a non-empty query string.".into(),
+            added_sources: false,
+        };
+    }
+    let limit = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map(|n| n.clamp(1, 8) as usize)
+        .unwrap_or(6);
+    let db = state.db.clone();
+    let cache = state.config.cache_dir.clone();
+    let books = state.config.books_dir.clone();
+    let search_query = query.clone();
+    let context = tokio::task::spawn_blocking(move || {
+        build_library_context(&db, &cache, &books, &search_query, limit)
+    })
+    .await;
+    let Ok(context) = context else {
+        return LibrarySearchOutcome {
+            text: "Library search failed.".into(),
+            added_sources: false,
+        };
+    };
+    let mut added_sources = false;
+    let mut numbered: Vec<ContextCandidate> = Vec::new();
+    for mut candidate in context.candidates {
+        if let Some(existing) = sources
+            .iter()
+            .find(|source| source.doc_id == candidate.source.doc_id)
+        {
+            candidate.source.n = existing.n;
+        } else {
+            candidate.source.n = sources.len() + 1;
+            sources.push(candidate.source.clone());
+            added_sources = true;
+        }
+        numbered.push(candidate);
+    }
+    tracing::info!(
+        query = %query,
+        results = numbered.len(),
+        "AI library search tool ran"
+    );
+    LibrarySearchOutcome {
+        text: library_search_result(&query, &numbered),
+        added_sources,
+    }
 }
 
 fn sse_event(value: Value) -> Event {
