@@ -43,7 +43,11 @@ impl Coalescer {
     }
 }
 
-pub(crate) fn watch_keys_for_event(books_dir: &std::path::Path, event: &Event) -> Vec<String> {
+pub(crate) fn watch_keys_for_event(
+    books_dir: &std::path::Path,
+    event: &Event,
+    ignore_dirs: &[String],
+) -> Vec<String> {
     // Our own scans, hashing, and thumbnail jobs open files; only real
     // content/name changes matter.
     if matches!(
@@ -62,6 +66,9 @@ pub(crate) fn watch_keys_for_event(books_dir: &std::path::Path, event: &Event) -
         if rel_str.is_empty() || rel_str.split('/').any(|seg| seg.starts_with('.')) {
             continue;
         }
+        if crate::index::is_ignored(&rel_str, ignore_dirs) {
+            continue;
+        }
         let is_pdf = path
             .extension()
             .map(|e| e.eq_ignore_ascii_case("pdf"))
@@ -78,6 +85,7 @@ pub(crate) fn watch_keys_for_event(books_dir: &std::path::Path, event: &Event) -
 
 pub fn start_watcher(state: AppState) -> Result<(), String> {
     let books_dir = state.config.books_dir.clone();
+    let ignore_dirs = state.config.ignore_dirs.clone();
     let (event_tx, event_rx) = mpsc::channel::<notify::Result<Event>>();
     let mut watcher = notify::recommended_watcher(move |res| {
         let _ = event_tx.send(res);
@@ -97,7 +105,7 @@ pub fn start_watcher(state: AppState) -> Result<(), String> {
             loop {
                 match event_rx.recv_timeout(Duration::from_millis(100)) {
                     Ok(Ok(event)) => {
-                        for key in watch_keys_for_event(&books_dir, &event) {
+                        for key in watch_keys_for_event(&books_dir, &event, &ignore_dirs) {
                             tracing::debug!(?event.kind, %key, "watcher marked");
                             coalescer.mark(&key, now_ms());
                         }
@@ -169,7 +177,7 @@ mod tests {
 
         let access =
             Event::new(EventKind::Access(AccessKind::Any)).add_path(root.path().join("a.pdf"));
-        assert!(watch_keys_for_event(root.path(), &access).is_empty());
+        assert!(watch_keys_for_event(root.path(), &access, &[]).is_empty());
 
         let create_pdf = Event::new(EventKind::Create(CreateKind::File))
             .add_path(sub.join("Book.PDF"))
@@ -178,14 +186,30 @@ mod tests {
             .add_path(root.path().join(".git/a.pdf"))
             .add_path(PathBuf::from("/outside/other.pdf"));
         assert_eq!(
-            watch_keys_for_event(root.path(), &create_pdf),
+            watch_keys_for_event(root.path(), &create_pdf, &[]),
             vec!["math/Book.PDF"]
         );
 
         let dir_modify = Event::new(EventKind::Modify(ModifyKind::Any)).add_path(sub);
         assert_eq!(
-            watch_keys_for_event(root.path(), &dir_modify),
+            watch_keys_for_event(root.path(), &dir_modify, &[]),
             vec!["__full__"]
+        );
+    }
+
+    #[test]
+    fn event_filter_skips_ignored_folders() {
+        let root = tempfile::tempdir().unwrap();
+        let ignored = root.path().join("electronics/rf-antenna/ARRL");
+        std::fs::create_dir_all(&ignored).unwrap();
+
+        let create_pdf = Event::new(EventKind::Create(CreateKind::File))
+            .add_path(ignored.join("book.pdf"))
+            .add_path(root.path().join("electronics/rf-antenna/ARRL-book.pdf"));
+        let ignore = vec!["electronics/rf-antenna/ARRL".to_string()];
+        assert_eq!(
+            watch_keys_for_event(root.path(), &create_pdf, &ignore),
+            vec!["electronics/rf-antenna/ARRL-book.pdf"]
         );
     }
 }

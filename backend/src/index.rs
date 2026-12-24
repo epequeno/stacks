@@ -44,14 +44,29 @@ pub fn mtime_ms(meta: &fs::Metadata) -> i64 {
         .unwrap_or(0)
 }
 
-pub fn scan_books(root: &Path) -> io::Result<Vec<ScannedFile>> {
+pub fn scan_books(root: &Path, ignore_dirs: &[String]) -> io::Result<Vec<ScannedFile>> {
     let mut out = Vec::new();
-    walk_dir(root, "", &mut out)?;
+    walk_dir(root, "", ignore_dirs, &mut out)?;
     out.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(out)
 }
 
-fn walk_dir(dir: &Path, rel_prefix: &str, out: &mut Vec<ScannedFile>) -> io::Result<()> {
+/// Whether a books-relative path is an ignored folder or lies inside one.
+pub(crate) fn is_ignored(rel: &str, ignore_dirs: &[String]) -> bool {
+    ignore_dirs.iter().any(|dir| {
+        rel == dir
+            || rel
+                .strip_prefix(dir.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+    })
+}
+
+fn walk_dir(
+    dir: &Path,
+    rel_prefix: &str,
+    ignore_dirs: &[String],
+    out: &mut Vec<ScannedFile>,
+) -> io::Result<()> {
     let entries = match fs::read_dir(dir) {
         Ok(e) => e,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -81,7 +96,10 @@ fn walk_dir(dir: &Path, rel_prefix: &str, out: &mut Vec<ScannedFile>) -> io::Res
             format!("{rel_prefix}/{name}")
         };
         if file_type.is_dir() {
-            walk_dir(&abs_path, &rel, out)?;
+            if is_ignored(&rel, ignore_dirs) {
+                continue;
+            }
+            walk_dir(&abs_path, &rel, ignore_dirs, out)?;
         } else if file_type.is_file() {
             let is_pdf = abs_path
                 .extension()
@@ -150,8 +168,13 @@ fn emit(
 /// Reconcile the filesystem state under `root` with the DB, at timestamp `now` (unix ms).
 ///
 /// Computes the full pass before emitting events so a move is never reported as delete+add.
-pub fn reconcile(db: &Db, root: &Path, now: i64) -> io::Result<ReconcileOutcome> {
-    let scanned = scan_books(root)?;
+pub fn reconcile(
+    db: &Db,
+    root: &Path,
+    now: i64,
+    ignore_dirs: &[String],
+) -> io::Result<ReconcileOutcome> {
+    let scanned = scan_books(root, ignore_dirs)?;
     let docs = db
         .documents_snapshot()
         .map_err(|e| io::Error::other(e.to_string()))?;
@@ -287,10 +310,23 @@ pub fn reconcile(db: &Db, root: &Path, now: i64) -> io::Result<ReconcileOutcome>
         }
     }
 
+    // Documents whose folder is ignored leave the library entirely, along with
+    // their reading data, so un-ignoring starts them fresh.
+    let mut ignored_docs: Vec<&DocRecord> = docs
+        .iter()
+        .filter(|d| is_ignored(&d.path, ignore_dirs))
+        .collect();
+    ignored_docs.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.id.cmp(&b.id)));
+    if !ignored_docs.is_empty() {
+        let ids: Vec<i64> = ignored_docs.iter().map(|d| d.id).collect();
+        db.delete_documents(&ids).map_err(db_err)?;
+        outcome.deleted += ids.len();
+    }
+
     // Documents whose bytes are no longer present anywhere.
     let mut vanished: Vec<&DocRecord> = docs
         .iter()
-        .filter(|d| !present_hashes.contains(&d.hash))
+        .filter(|d| !present_hashes.contains(&d.hash) && !is_ignored(&d.path, ignore_dirs))
         .collect();
     vanished.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.id.cmp(&b.id)));
     for doc in vanished {

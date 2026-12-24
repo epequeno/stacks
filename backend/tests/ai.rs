@@ -50,6 +50,7 @@ async fn setup(api_key: Option<&str>, base_url: &str) -> TestEnv {
         frontend_dist: None,
         openrouter_api_key: api_key.map(str::to_string),
         openrouter_base_url: base_url.into(),
+        ignore_dirs: Vec::new(),
     };
     let ai = AiService::new(&config);
     let text_index = TextIndexer::start(db.clone(), root.path().join("cache"), 1);

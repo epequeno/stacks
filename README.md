@@ -63,6 +63,7 @@ Defaults:
 | Screenshots folder | `~/.local/share/book-reader/screenshots` | `BOOK_READER_SCREENSHOTS_DIR` |
 | Loopback port | `7766` | `BOOK_READER_PORT` |
 | Built SPA directory | `frontend/dist` | `BOOK_READER_FRONTEND_DIST` |
+| Ignored folders (comma-separated, relative to the books folder; skipped and removed from the library) | none | `BOOK_READER_IGNORE_DIRS` |
 
 Useful recipes (`just --list` shows all of them):
 

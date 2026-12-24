@@ -500,6 +500,28 @@ impl Db {
         Ok(())
     }
 
+    /// Remove documents and every row that references them.
+    pub fn delete_documents(&self, ids: &[i64]) -> Result<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        for id in ids {
+            for sql in [
+                "DELETE FROM doc_pages_fts WHERE doc_id = ?1",
+                "DELETE FROM events WHERE doc_id = ?1",
+                "DELETE FROM reading_state WHERE doc_id = ?1",
+                "DELETE FROM annotations WHERE doc_id = ?1",
+                "DELETE FROM book_folders WHERE doc_id = ?1",
+                "DELETE FROM shelf_items WHERE doc_id = ?1",
+                "DELETE FROM doc_text_index WHERE doc_id = ?1",
+                "DELETE FROM documents WHERE id = ?1",
+            ] {
+                tx.execute(sql, params![id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn set_document_missing(&self, id: i64, missing_ms: i64) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(

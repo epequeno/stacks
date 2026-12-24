@@ -117,8 +117,10 @@ pub async fn run_reconcile(
 
     let db = state.db.clone();
     let books_dir = state.config.books_dir.clone();
+    let ignore_dirs = state.config.ignore_dirs.clone();
     let now = now_ms();
-    let joined = tokio::task::spawn_blocking(move || reconcile(&db, &books_dir, now)).await;
+    let joined =
+        tokio::task::spawn_blocking(move || reconcile(&db, &books_dir, now, &ignore_dirs)).await;
 
     let result = match joined {
         Ok(Ok(outcome)) => Ok(outcome),
@@ -199,6 +201,7 @@ mod tests {
             frontend_dist: None,
             openrouter_api_key: None,
             openrouter_base_url: "http://127.0.0.1:1".into(),
+            ignore_dirs: Vec::new(),
         });
         let ai = AiService::new(&config);
         let db = Arc::new(Db::open_memory().unwrap());

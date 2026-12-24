@@ -42,6 +42,7 @@ async fn setup() -> TestEnv {
         frontend_dist: None,
         openrouter_api_key: None,
         openrouter_base_url: "http://127.0.0.1:1".into(),
+        ignore_dirs: Vec::new(),
     };
     let ai = AiService::new(&config);
     let text_index = TextIndexer::start(db.clone(), root.path().join("cache"), 1);
@@ -1104,7 +1105,7 @@ async fn book_folder_follows_rename_missing_return_and_not_changed_edition() {
     let env = setup().await;
     let file = env.state.config.books_dir.join("book.pdf");
     fs::write(&file, b"%PDF-1.4 original edition").unwrap();
-    book_reader::index::reconcile(&env.state.db, &env.state.config.books_dir, 1_000).unwrap();
+    book_reader::index::reconcile(&env.state.db, &env.state.config.books_dir, 1_000, &[]).unwrap();
     let original = env
         .state
         .db
@@ -1132,7 +1133,7 @@ async fn book_folder_follows_rename_missing_return_and_not_changed_edition() {
 
     let renamed = env.state.config.books_dir.join("renamed.pdf");
     fs::rename(&file, &renamed).unwrap();
-    book_reader::index::reconcile(&env.state.db, &env.state.config.books_dir, 2_000).unwrap();
+    book_reader::index::reconcile(&env.state.db, &env.state.config.books_dir, 2_000, &[]).unwrap();
     let doc = env.state.db.document(original).unwrap().unwrap();
     assert_eq!(doc.path, "renamed.pdf");
     let (status, _, body) = send(
@@ -1150,7 +1151,7 @@ async fn book_folder_follows_rename_missing_return_and_not_changed_edition() {
     );
 
     fs::remove_file(&renamed).unwrap();
-    book_reader::index::reconcile(&env.state.db, &env.state.config.books_dir, 3_000).unwrap();
+    book_reader::index::reconcile(&env.state.db, &env.state.config.books_dir, 3_000, &[]).unwrap();
     assert!(
         env.state
             .db
@@ -1174,7 +1175,7 @@ async fn book_folder_follows_rename_missing_return_and_not_changed_edition() {
     );
 
     fs::write(&renamed, b"%PDF-1.4 original edition").unwrap();
-    book_reader::index::reconcile(&env.state.db, &env.state.config.books_dir, 4_000).unwrap();
+    book_reader::index::reconcile(&env.state.db, &env.state.config.books_dir, 4_000, &[]).unwrap();
     assert!(
         env.state
             .db
@@ -1186,7 +1187,7 @@ async fn book_folder_follows_rename_missing_return_and_not_changed_edition() {
     );
 
     fs::write(&renamed, b"%PDF-1.4 changed edition with different bytes").unwrap();
-    book_reader::index::reconcile(&env.state.db, &env.state.config.books_dir, 5_000).unwrap();
+    book_reader::index::reconcile(&env.state.db, &env.state.config.books_dir, 5_000, &[]).unwrap();
     let docs = env.state.db.documents_snapshot().unwrap();
     let replacement = docs
         .into_iter()

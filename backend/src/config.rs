@@ -11,6 +11,21 @@ pub struct Config {
     pub frontend_dist: Option<PathBuf>,
     pub openrouter_api_key: Option<String>,
     pub openrouter_base_url: String,
+    pub ignore_dirs: Vec<String>,
+}
+
+/// Parse `BOOK_READER_IGNORE_DIRS`: comma-separated folder paths relative to the
+/// books folder. Empty entries, absolute paths and `..` segments are dropped.
+pub fn parse_ignore_dirs(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty() && !entry.starts_with('/') && !entry.starts_with('~'))
+        .map(|entry| entry.trim_start_matches("./").trim_end_matches('/'))
+        .filter(|entry| {
+            !entry.is_empty() && !entry.split('/').any(|seg| seg.is_empty() || seg == "..")
+        })
+        .map(str::to_string)
+        .collect()
 }
 
 pub fn expand_home(input: &str) -> PathBuf {
@@ -80,6 +95,9 @@ impl Config {
             .map(|value| value.trim().trim_end_matches('/').to_string())
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| "https://openrouter.ai/api/v1".into());
+        let ignore_dirs = env::var("BOOK_READER_IGNORE_DIRS")
+            .map(|value| parse_ignore_dirs(&value))
+            .unwrap_or_default();
 
         Self {
             books_dir,
@@ -90,6 +108,7 @@ impl Config {
             frontend_dist,
             openrouter_api_key,
             openrouter_base_url,
+            ignore_dirs,
         }
     }
 
@@ -133,6 +152,20 @@ mod tests {
     }
 
     #[test]
+    fn parse_ignore_dirs_normalizes_entries_and_drops_unsafe_ones() {
+        assert_eq!(
+            parse_ignore_dirs(
+                " electronics/rf-antenna/ARRL_Antenna_Book_Setup_25th_Edition/ , ,../etc, /abs/path, a//b, ./notes,  "
+            ),
+            vec![
+                "electronics/rf-antenna/ARRL_Antenna_Book_Setup_25th_Edition",
+                "notes"
+            ]
+        );
+        assert!(parse_ignore_dirs("").is_empty());
+    }
+
+    #[test]
     fn db_and_thumbs_paths_derive_from_data_and_cache_dirs() {
         let config = Config {
             books_dir: PathBuf::from("/tmp/books"),
@@ -143,6 +176,7 @@ mod tests {
             frontend_dist: None,
             openrouter_api_key: None,
             openrouter_base_url: "https://openrouter.ai/api/v1".into(),
+            ignore_dirs: Vec::new(),
         };
         assert_eq!(config.db_path(), PathBuf::from("/tmp/data/library.db"));
         assert_eq!(config.thumbs_dir(), PathBuf::from("/tmp/cache/thumbs"));
