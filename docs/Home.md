@@ -9,6 +9,7 @@ Open this repository’s `docs/` folder with **Open folder as vault** in Obsidia
 - [Citations](Citations.md) — Design B8: open a passage without losing your place.
 - [Release checks](Release-checks.md) — fixtures, upgrade checks and end-to-end walkthroughs.
 - [Stacks and MathMate](Stacks-and-MathMate.md) — how Stacks differs from the separate MathMate tutoring project.
+- [Roadmap](Roadmap.md) — loose direction: now, next, maybe (including cloud sync options).
 
 ## Source of truth
 

@@ -187,6 +187,7 @@ Detailed verification notes and environment checks are in
 - [DECISIONS.md](DECISIONS.md) — decisions, deviations and rationale
 - [AGENTS.md](AGENTS.md) — contributor and agent workflow rules
 - [docs/Stacks-and-MathMate.md](docs/Stacks-and-MathMate.md) — relationship to the MathMate project
+- [docs/Roadmap.md](docs/Roadmap.md) — loose direction and open ideas
 
 Run `just check` for all lint, type, unit, integration and script checks, `just audit` for Rust
 (`cargo-deny`) and npm security/license checks, and `just e2e-test` for the headless Chromium smoke
